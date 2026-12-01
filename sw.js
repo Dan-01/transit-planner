@@ -1,6 +1,6 @@
 // Offline cache for the Transit Planner. Serves the cached app instantly and refreshes it
 // in the background. Never touches NINA, NASA or the catalogue mirror.
-const CACHE = "transit-planner-59d0b9392b";
+const CACHE = "transit-planner-8a4a296ab4";
 const FILES = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => {

@@ -22,6 +22,13 @@ const App = (() => {
 
   // ------------------------------------------------------------------ helpers
   function toast(msg, ms = 3500) { const t = $("toast"); t.innerHTML = msg; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => (t.style.display = "none"), ms); }
+  const isNight = () => document.documentElement.classList.contains("night");
+  /** "Sat 05 → Sun 06 Dec": a night spans two dates, so say both. */
+  function nightLabel(d) {
+    const f = (x, o) => new Date(x + "T12:00:00Z").toLocaleDateString("en-GB", { timeZone: "UTC", ...o });
+    const d2 = Core.addDays(d, 1);
+    return `${f(d, { weekday: "short", day: "2-digit" })}${d.slice(5, 7) !== d2.slice(5, 7) ? " " + f(d, { month: "short" }) : ""} → ${f(d2, { weekday: "short", day: "2-digit", month: "short" })}`;
+  }
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
   const tz = () => S.cfg.site.timezone;
   const hm = (jd) => (jd == null ? "–" : Core.fmtLocal(jd, tz()));
@@ -96,6 +103,7 @@ const App = (() => {
         (expired ? ' <span class="warn">This schedule has run out – export a new one.</span>' : "");
       $("schMatch").innerHTML = st && st.schedule.unmatched.length ? `Not in the NASA catalogue (planned from the scheduler's times, no uncertainty available): ${st.schedule.unmatched.map(esc).join(", ")}` : st ? "All matched." : "";
     } else { $("schStatus").textContent = "Not loaded."; $("schMatch").textContent = ""; }
+    $("boxSch").classList.toggle("loaded", !!sc); $("boxEc").classList.toggle("loaded", !!ec); $("boxEpw").classList.toggle("loaded", !!ep);
     if (siteReady()) $("lnkSch").title = `Use latitude ${S.cfg.site.latitude}, longitude ${S.cfg.site.longitude}, aperture ${(S.cfg.photometry.aperture_cm / 2.54).toFixed(1)} in, horizon ${S.cfg.horizon.min_altitude_deg}°`;
     $("showFilter").value = S.cfg.projects.show;
     $("showFilter").style.display = listsLoaded() ? "" : "none";
@@ -186,13 +194,20 @@ const App = (() => {
 
   // ------------------------------------------------------------------ night view
   function renderSetup() {
-    const need = [];
-    if (!siteReady()) need.push(`<p><b>Set your observing site.</b></p><button class="primary" data-go="settings">Open settings</button><button id="btnGeo">Use this device's location</button><button data-act="ninaImport">Import from NINA</button>`);
-    if (!S.planets.length) need.push(`<p><b>Load the planet catalogue.</b></p><button class="primary" data-act="nasa">Load the catalogue</button><button data-go="catalog">Import ExoClock schedule / other options</button><button data-act="demo">Try demo data</button>`);
-    $("needSetup").innerHTML = need.join("<hr style='border-color:var(--line)'>");
-    $("needSetup").style.display = need.length ? "block" : "none";
-    $("nightBody").style.display = need.length ? "none" : "block";
-    return need.length > 0;
+    const site = siteReady(), cat = S.planets.length > 0, lists = listsLoaded();
+    const need = !site || !cat;
+    $("needSetup").style.display = need ? "block" : "none";
+    $("nightBody").style.display = need ? "none" : "block";
+    if (!need) return false;
+    const step = (n, done, title, body, btns) => `<li class="${done ? "done" : "todo"}"><span class="n">${done ? "✓" : n}</span><div class="t"><b>${title}</b></div><div>${body}${done ? "" : `<div class="row">${btns}</div>`}</div></li>`;
+    $("needSetup").innerHTML = `<p class="intro">Plan exoplanet transit-timing observations for <b>ExoClock</b> and <b>Exoplanet Watch</b>. Two steps and tonight's plan appears here.</p><ol class="steps">` +
+      step(1, site, site ? `Observing site: ${S.cfg.site.latitude}, ${S.cfg.site.longitude}` : "Set your observing site", site ? "" : '<span class="muted">Latitude and longitude, so rise/set times and altitudes are right. NINA can also supply your horizon and meridian-flip limits.</span>',
+        `<button class="primary" data-go="settings">Enter in Settings</button><button data-act="ninaImport">Import from NINA</button><button id="btnGeo">Use this device's location</button>`) +
+      step(2, cat, cat ? (S.demo ? "Demo data loaded (synthetic planets)" : "Planet catalogue loaded") : "Load the planet catalogue", cat ? "" : '<span class="muted">Transiting planets and ephemerides from the NASA Exoplanet Archive (a weekly copy, cached on this device).</span>',
+        `<button class="primary" data-act="nasa">Update catalogue</button><button data-go="catalog">Other options…</button><button data-act="demo">Try demo data</button>`) +
+      step(3, lists, lists ? "Project target lists loaded" : "Optional: load the projects' target lists", lists ? "" : '<span class="muted">The ExoClock scheduler CSV, ExoClock list and Exoplanet Watch list make the plan favour what the projects actually want. You can do this later on the Catalogue tab.</span>',
+        `<button data-go="catalog">Open Catalogue</button>`) + `</ol>`;
+    return true;
   }
   function renderNight() {
     if (renderSetup()) return;
@@ -201,15 +216,15 @@ const App = (() => {
     const darkH = n.darkStart ? ((n.darkEnd - n.darkStart) * 24).toFixed(1) : 0;
     const planVal = P.schedule.reduce((a, e) => a + e.score, 0);
     $("nightSummary").innerHTML = n.darkStart
-      ? `<span>Dark <b>${hm(n.darkStart)}–${hm(n.darkEnd)}</b> (${darkH} h, Sun &lt; ${S.cfg.night.sun_max_altitude_deg}°)</span><span>Moon <b>${Math.round(moonMid * 100)}%</b></span><span><b>${P.events.length}</b> observable transits</span><span>Suggested plan: <b>${P.schedule.length}</b> target${P.schedule.length === 1 ? "" : "s"}, value <b>${planVal.toFixed(0)}</b></span>`
-      : `<span class="warn">No darkness tonight (Sun never below ${S.cfg.night.sun_max_altitude_deg}°).</span>`;
+      ? `<span>Night of <b>${nightLabel(S.date)}</b></span><span>Dark <b>${hm(n.darkStart)}–${hm(n.darkEnd)}</b> (${darkH} h, Sun &lt; ${S.cfg.night.sun_max_altitude_deg}°)</span><span>Moon <b>${Math.round(moonMid * 100)}%</b></span><span><b>${P.events.length}</b> observable transits</span><span>Suggested plan: <b>${P.schedule.length}</b> target${P.schedule.length === 1 ? "" : "s"}, value <b>${planVal.toFixed(0)}</b></span>`
+      : `<span>Night of <b>${nightLabel(S.date)}</b></span><span class="warn">No darkness tonight (Sun never below ${S.cfg.night.sun_max_altitude_deg}°).</span>`;
     const tb = $("rankTable").querySelector("tbody"); const planSet = new Set(P.schedule);
-    tb.innerHTML = P.events.slice(0, 60).map((e, i) => `<tr data-i="${i}" class="${e === S.sel ? "sel" : ""}"><td>${i + 1}</td><td>${esc(e.planet.name)} ${planSet.has(e) ? '<span class="tag plan">plan</span>' : ""}</td><td style="text-align:left">${badges(e.planet, e)}</td><td>${e.planet.vmag.toFixed(1)}</td><td>${e.planet.depthPpt.toFixed(1)}</td><td>${hm(e.pred.ingress)}–${hm(e.pred.egress)}</td><td>${e.pred.fromSchedule ? "–" : e.pred.sigmaMin.toFixed(1)}</td><td>${e.pred.fromSchedule ? "–" : e.pred.staleness.toFixed(3)}</td><td>${e.snr.toFixed(0)}</td><td>${e.minAlt.toFixed(0)}°</td><td>${e.flip.status === "in_baseline" ? '<span class="tag flip" title="Meridian flip in a baseline">▲</span>' : e.flip.status === "in_transit" ? '<span class="tag flip mid" title="Meridian flip during the flat bottom of the transit – reduce the halves separately">▲ mid</span>' : ""}</td><td><b>${e.score.toFixed(1)}</b></td></tr>`).join("")
-      || `<tr><td colspan="12" class="empty" style="text-align:center">No transits pass the constraints tonight.</td></tr>`;
+    tb.innerHTML = P.events.slice(0, 60).map((e, i) => `<tr data-i="${i}" class="${e === S.sel ? "sel" : ""}"><td>${i + 1}</td><td>${esc(e.planet.name)} ${planSet.has(e) ? '<span class="tag plan">plan</span>' : ""}</td><td style="text-align:left">${badges(e.planet, e)}</td><td class="opt">${e.planet.vmag.toFixed(1)}</td><td class="opt">${e.planet.depthPpt.toFixed(1)}</td><td>${hm(e.pred.ingress)}–${hm(e.pred.egress)}</td><td class="opt2">${e.pred.fromSchedule ? "–" : e.pred.sigmaMin.toFixed(1)}</td><td class="opt2">${e.pred.fromSchedule ? "–" : e.pred.staleness.toFixed(3)}</td><td class="opt2">${e.snr.toFixed(0)}</td><td class="opt2">${e.minAlt.toFixed(0)}°</td><td>${e.flip.status === "in_baseline" ? '<span class="tag flip" title="Meridian flip in a baseline">▲</span>' : e.flip.status === "in_transit" ? '<span class="tag flip mid" title="Meridian flip during the flat bottom of the transit – reduce the halves separately">▲ mid</span>' : ""}</td><td><b>${e.score.toFixed(1)}</b></td></tr>`).join("")
+      || `<tr><td colspan="12" class="empty" style="text-align:center;white-space:normal">No transits pass your constraints tonight${S.cfg.projects.show !== "all" && listsLoaded() ? ` with the current filter.<br><button data-filter="all">Show all transiting planets</button>` : "."} Try another night (<kbd>←</kbd> <kbd>→</kbd>) or the <button data-go="week">Week ahead</button></td></tr>`;
     $("rankNote").textContent = P.events.length > 60 ? `top 60 of ${P.events.length}` : "";
     $("listsTip").style.display = listsLoaded() || S.demo ? "none" : "flex";
     const rj = Object.entries(P.rejected).sort((a, b) => b[1] - a[1]);
-    $("rejectNote").textContent = rj.length ? "Left out: " + rj.map(([k, v]) => `${k} ${v}`).join(" · ") : "";
+    $("rejectNote").innerHTML = rj.length ? "<b>Left out:</b> " + rj.map(([k, v]) => `${esc(k)} ${v}`).join(" · ") : "";
     renderReconcile();
     drawGantt(); renderDetail();
   }
@@ -219,6 +234,7 @@ const App = (() => {
     if (!S.lists.schedule) return;
     const planSet = new Set(S.plan.schedule);
     const ok = rec.filter((r) => r.verdict === "ok").length;
+    $("recCard").querySelector(".hint").style.display = rec.length ? "" : "none";
     $("recNote").textContent = rec.length ? `${ok} of ${rec.length} observable with your rig` : "";
     $("recTable").querySelector("tbody").innerHTML = rec.map((r, i) => {
       const v = r.verdict === "ok" ? `<span class="good">✓ ${planSet.has(r.event) ? "in plan" : "observable"}</span> (score ${r.event.score.toFixed(1)})${r.event.flip.status === "in_transit" ? ` · <span class="warn">flip mid-transit ${hm(r.event.flip.flip)}</span>` : ""}`
@@ -274,13 +290,20 @@ const App = (() => {
       g.fillText(`${rank.get(e)}. ${e.planet.name}`.slice(0, L < 150 ? 14 : 20), L - 8, y + 11);
       g.fillStyle = css("--accent"); g.globalAlpha = 0.25; g.fillRect(x(e.obsStart), y, x(e.obsEnd) - x(e.obsStart), bh);
       g.globalAlpha = 1; g.fillRect(x(e.pred.ingress), y, Math.max(2, x(e.pred.egress) - x(e.pred.ingress)), bh);
-      g.strokeStyle = css("--yellow"); g.lineWidth = 1; g.strokeRect(x(e.protStart), y - 2, x(e.protEnd) - x(e.protStart), bh + 4);
-      if (planSet.has(e)) { g.strokeStyle = css("--good"); g.lineWidth = 2; g.strokeRect(x(e.obsStart) - 1, y - 4, x(e.obsEnd) - x(e.obsStart) + 2, bh + 8); }
+      g.strokeStyle = css("--yellow"); g.lineWidth = 1.5; g.setLineDash([4, 3]); g.strokeRect(x(e.protStart), y - 2, x(e.protEnd) - x(e.protStart), bh + 4); g.setLineDash([]);
+      if (planSet.has(e)) { g.strokeStyle = css("--good"); g.lineWidth = 2.5; g.strokeRect(x(e.obsStart) - 1, y - 4, x(e.obsEnd) - x(e.obsStart) + 2, bh + 8); }
       if (e === S.sel) { g.strokeStyle = css("--text"); g.lineWidth = 1; g.setLineDash([3, 3]); g.strokeRect(2, y - 5, w - 4, bh + 10); g.setLineDash([]); }
       if (e.flip.flip) { const fx = x(e.flip.flip); g.fillStyle = e.flip.status === "in_transit" ? css("--orange") : css("--warn"); g.beginPath(); g.moveTo(fx, y + bh + 4); g.lineTo(fx - 5, y + bh + 10); g.lineTo(fx + 5, y + bh + 10); g.fill(); }
       S.ganttHits.push({ y0: y - 5, y1: y + bh + 10, e });
     });
     g.lineWidth = 1;
+    nowLine(g, x, j0, j1, top - 8, bottom, true);
+  }
+  /** Vertical "now" marker, so the plan can be read at a glance at the scope. */
+  function nowLine(g, x, j0, j1, top, bottom, label) {
+    const now = Core.jdFromMs(Date.now()); if (now < j0 || now > j1) return;
+    const xx = x(now); g.strokeStyle = css("--text"); g.lineWidth = 2; g.beginPath(); g.moveTo(xx, top); g.lineTo(xx, bottom); g.stroke(); g.lineWidth = 1;
+    if (label) { g.fillStyle = css("--text"); g.font = "600 12px Segoe UI, system-ui, sans-serif"; g.textAlign = "left"; g.fillText("now", xx + 4, bottom - 4); }
   }
 
   function drawAltChart(e) {
@@ -292,12 +315,13 @@ const App = (() => {
     const j0 = n.darkStart - 1 / 24, j1 = n.darkEnd + 1 / 24;
     const x = (jd) => L + ((jd - j0) / (j1 - j0)) * (w - L - R), y = (alt) => bottom - (Math.max(0, alt) / 90) * (bottom - top);
     shadeNight(g, n, x, top, bottom, j0, j1);
-    g.fillStyle = css("--accent"); g.globalAlpha = 0.18; g.fillRect(x(e.obsStart), top, x(e.obsEnd) - x(e.obsStart), bottom - top);
-    g.globalAlpha = 0.35; g.fillRect(x(e.pred.ingress), top, x(e.pred.egress) - x(e.pred.ingress), bottom - top); g.globalAlpha = 1;
+    const nm = isNight();
+    g.fillStyle = css("--accent"); g.globalAlpha = nm ? 0.1 : 0.18; g.fillRect(x(e.obsStart), top, x(e.obsEnd) - x(e.obsStart), bottom - top);
+    g.globalAlpha = nm ? 0.2 : 0.35; g.fillRect(x(e.pred.ingress), top, x(e.pred.egress) - x(e.pred.ingress), bottom - top); g.globalAlpha = 1;
     g.strokeStyle = css("--yellow"); g.setLineDash([2, 3]);
     [e.protStart, e.protEnd].forEach((t) => { g.beginPath(); g.moveTo(x(t), top); g.lineTo(x(t), bottom); g.stroke(); });
     g.setLineDash([]);
-    g.strokeStyle = css("--line"); g.fillStyle = css("--muted"); g.font = "11px Segoe UI, system-ui, sans-serif"; g.textAlign = "right";
+    g.strokeStyle = css("--line"); g.fillStyle = css("--muted"); g.font = "12px Segoe UI, system-ui, sans-serif"; g.textAlign = "right";
     for (const a of [0, 30, 60, 90]) { g.globalAlpha = 0.6; g.beginPath(); g.moveTo(L, y(a)); g.lineTo(w - R, y(a)); g.stroke(); g.globalAlpha = 1; g.fillText(a + "°", L - 4, y(a) + 4); }
     hourTicks(g, x, j0, j1, top, bottom, h - 8);
     const i0 = Math.max(0, Core.indexOf(n, j0)), i1 = Math.min(n.n - 1, Core.indexOf(n, j1));
@@ -311,8 +335,9 @@ const App = (() => {
       if (e.flip.bottomStart) { g.strokeStyle = css("--orange"); g.setLineDash([1, 3]); [e.flip.bottomStart, e.flip.bottomEnd].forEach((t) => { g.beginPath(); g.moveTo(x(t), top); g.lineTo(x(t), bottom); g.stroke(); }); g.setLineDash([]); }
     }
     if (e.flip.flip) { const fx = x(e.flip.flip); g.fillStyle = css("--warn"); g.beginPath(); g.moveTo(fx, bottom - 2); g.lineTo(fx - 6, bottom - 12); g.lineTo(fx + 6, bottom - 12); g.fill(); }
-    g.textAlign = "left"; g.fillStyle = css("--muted");
-    g.fillText("— target   - - horizon   ··· Moon", L + 6, top + 12);
+    nowLine(g, x, j0, j1, top, bottom, false);
+    g.textAlign = "left"; g.fillStyle = css("--muted"); g.font = "12px Segoe UI, system-ui, sans-serif";
+    g.fillText("— target   - - horizon   ··· Moon   ▒ observe / transit", L + 6, top + 13);
   }
 
   function renderDetail() {
@@ -325,6 +350,12 @@ const App = (() => {
     box.innerHTML = `
       <h3>${esc(p.name)} ${inPlan ? '<span class="tag plan">in plan</span>' : ""} ${badges(p, e)}</h3>
       <div class="muted">${esc(coord)} (J2000) · V ${p.vmag.toFixed(2)} · depth ${p.depthPpt.toFixed(1)} ppt</div>
+      <div class="row actions">
+        <button class="primary" id="btnFrame" title="Send the coordinates to NINA's Framing Assistant (F)">Frame in NINA</button>
+        <button id="btnSlew" title="Slew the mount and plate-solve to centre (asks first)">Slew &amp; centre</button>
+        <button id="btnSeqTarget" title="Set the target of NINA's loaded sequence (container #${S.app.seqIndex})">Set sequence target</button>
+        <button id="btnCopy" title="Copy name, RA and Dec (degrees, J2000)">Copy coordinates</button>
+      </div>
       <div class="kv">
         <div><b>${hm(pr.ingress)}–${hm(pr.egress)}</b><span>ingress – egress</span></div>
         <div><b>${hm(pr.tc)}</b><span>mid-transit ${pr.fromSchedule ? "(scheduler)" : `±${pr.sigmaMin.toFixed(1)} min`}</span></div>
@@ -333,17 +364,13 @@ const App = (() => {
         <div><b>${e.snr.toFixed(0)}</b><span>predicted SNR</span></div>
         <div><b>${e.score.toFixed(1)}</b><span>score</span></div>
         <div><b>${e.minAlt.toFixed(0)}°</b><span>lowest altitude</span></div>
-        <div><b>${e.moonUp ? e.moonSep.toFixed(0) + "°" : "down"}</b><span>Moon separation</span></div>
+        <div><b>${e.moonUp ? e.moonSep.toFixed(0) + "°" : "Moon down"}</b><span>Moon separation</span></div>
         <div><b>${e.flip.status === "none" ? "none" : `${hm(e.flip.flip)}–${hm(e.flip.flipLatest + S.cfg.mount.flip_duration_min / 1440)}`}</b><span>meridian flip${e.flip.status === "in_transit" ? " (mid-transit)" : ""}</span></div>
       </div>
       ${e.warnings.length ? `<ul class="warns">${e.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+      <canvas id="altCanvas" height="280" role="img" aria-label="Altitude of ${esc(p.name)} through the night"></canvas>
       ${predTable(e)}
-      <canvas id="altCanvas" height="280"></canvas>
       <div class="row">
-        <button class="primary" id="btnFrame">Frame in NINA</button>
-        <button id="btnSlew">Slew &amp; centre</button>
-        <button id="btnSeqTarget">Set sequence target</button>
-        <button id="btnCopy">Copy coordinates</button>
         <a href="https://exoplanetarchive.ipac.caltech.edu/overview/${encodeURIComponent(p.host || p.name)}" target="_blank" rel="noopener">Archive page ↗</a>
       </div>
       <div class="hint" style="margin-top:8px">${pr.fromSchedule ? "Times from the ExoClock scheduler" : `Epoch ${pr.epoch} from the ${Core.SOURCE_NAMES[p.ephemSource || "nasa"]} reference`} · duration ${pr.durMin.toFixed(0)} min · noise ${e.noise.toFixed(2)} ppt/min</div>`;
@@ -378,7 +405,8 @@ const App = (() => {
 
   // ------------------------------------------------------------------ week
   async function planWeek() {
-    if (!siteReady() || !S.planets.length) { toast("Set your site and load a catalogue first."); return; }
+    if (!siteReady() || !S.planets.length) { toast("Set your site and load a catalogue first."); $("weekTable").querySelector("tbody").innerHTML = `<tr><td colspan="9" class="empty" style="text-align:center">Set your site and load a catalogue first – see the <button data-go="tonight">Night plan</button> tab.</td></tr>`; return; }
+    S.weekFor = S.date + "|" + $("weekNights").value + "|" + S.weekCache.size;
     const nNights = +$("weekNights").value, tb = $("weekTable").querySelector("tbody"), prog = $("weekProg");
     $("btnWeek").disabled = true; prog.classList.add("on"); tb.innerHTML = "";
     const rows = [];
@@ -394,9 +422,11 @@ const App = (() => {
     tb.innerHTML = rows.map(({ d, P, value }) => {
       const n = P.night, b = P.events[0];
       const dayName = new Date(d + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short", timeZone: "UTC" });
-      return `<tr data-d="${d}"><td>${dayName}</td><td>${n.darkStart ? ((n.darkEnd - n.darkStart) * 24).toFixed(1) : "0"}</td><td>${Math.round(n.moonIllum[Math.floor(n.n / 2)] * 100)}%</td><td>${P.events.length}</td><td>${b ? esc(b.planet.name) + " " + badges(b.planet) : "–"}</td><td>${b ? b.score.toFixed(1) : "–"}</td><td style="text-align:left;white-space:normal">${P.schedule.map((e) => `${hm(e.obsStart)} ${esc(e.planet.name)}`).join(" · ") || "–"}</td><td class="${value === best && value > 0 ? "best" : ""}">${value.toFixed(0)}${value === best && value > 0 ? " ★" : ""}</td></tr>`;
+      const isBest = value === best && value > 0;
+      return `<tr data-d="${d}" class="${P.events.length ? "" : "zero"}" title="Open the plan for ${dayName}"><td>${dayName}</td><td>${n.darkStart ? ((n.darkEnd - n.darkStart) * 24).toFixed(1) : "0"}</td><td>${Math.round(n.moonIllum[Math.floor(n.n / 2)] * 100)}%</td><td>${P.events.length}</td><td>${b ? esc(b.planet.name) + " " + badges(b.planet) : "–"}</td><td>${b ? b.score.toFixed(1) : "–"}</td><td style="text-align:left;white-space:normal">${P.schedule.map((e) => `${hm(e.obsStart)} ${esc(e.planet.name)}`).join(" · ") || "–"}</td><td class="valcell ${isBest ? "best" : ""}"><span class="vbar" style="width:${best > 0 ? Math.round((70 * value) / best) : 0}px"></span>${value.toFixed(0)}${isBest ? " ★" : ""}</td><td class="open">Open ›</td></tr>`;
     }).join("");
     prog.classList.remove("on"); $("btnWeek").disabled = false;
+    S.weekFor = S.date + "|" + nNights + "|" + S.weekCache.size;
   }
 
   // ------------------------------------------------------------------ settings
@@ -410,21 +440,44 @@ const App = (() => {
     ["Project targets", [["projects.ephemeris_order", "Ephemeris to use", "order"], ["projects.exoclock_weight.alert", "Weight: ExoClock Alert", "number", 0.1], ["projects.exoclock_weight.high", "Weight: ExoClock High", "number", 0.1], ["projects.exoclock_weight.medium", "Weight: ExoClock Medium", "number", 0.1], ["projects.exoclock_weight.low", "Weight: ExoClock Low", "number", 0.1], ["projects.exoclock_weight.ttv", "Weight: ExoClock TTVs", "number", 0.1], ["projects.epw_weight", "Weight: Exoplanet Watch only", "number", 0.1], ["projects.none_weight", "Weight: neither list", "number", 0.1]]],
     ["NINA & catalogue", [["app.ninaHost", "NINA host", "text"], ["app.ninaPort", "NINA Advanced API port", "number", 1], ["app.seqIndex", "Sequence target container index", "number", 1], ["app.mirrorURL", "Catalogue mirror URL", "text"], ["app.epwMirrorURL", "Exoplanet Watch mirror URL", "text"]]],
   ];
+  const HELP = {
+    "site.latitude": "Decimal degrees, north positive (e.g. 51.5 for London)",
+    "site.longitude": "Decimal degrees, east positive – west of Greenwich is negative (e.g. -0.1)",
+    "site.timezone": "IANA name, e.g. Europe/London – times in the app are shown in this zone",
+    "horizon.min_altitude_deg": "Targets must stay above this altitude for the whole observation",
+    "horizon.mask": "Raise the limit where trees or houses block the view. Import from NINA fills this from your horizon file",
+    "night.sun_max_altitude_deg": "-12 nautical, -15, or -18 astronomical darkness",
+    "transit.baseline_ideal_min": "Out-of-transit time wanted before ingress and after egress",
+    "transit.baseline_min_min": "Transits with less baseline than this either side are left out",
+    "mount.flip_minutes_after_meridian_min": "NINA's 'Minutes after meridian' – earliest the flip can happen",
+    "mount.flip_minutes_after_meridian_max": "NINA's 'Max. minutes after meridian' – latest the flip can happen",
+    "mount.flip_duration_min": "Time lost to the flip, plate solve and re-centre",
+    "transit.flip_guard_min": "Don't allow a flip within this many minutes of ingress or egress",
+    "mount.allow_flip_in_transit": "Allow a flip between 2nd and 3rd contact – reduce the two halves separately",
+    "photometry.ref_ppt_per_min": "Your measured scatter at the reference magnitude – calibrate from your first light curve",
+    "photometry.min_transit_snr": "Transits predicted below this signal-to-noise are left out",
+    "projects.ephemeris_order": "Which source's prediction to use when several have the planet",
+    "app.seqIndex": "Which target container in the loaded NINA sequence 'Set sequence target' fills (0 = first)",
+  };
+  const PLACEHOLDER = { "site.latitude": "e.g. 51.5", "site.longitude": "e.g. -0.1", "site.timezone": "Europe/London" };
   const ORDERS = [["exoclock,epw,nasa", "ExoClock → Exoplanet Watch → NASA"], ["epw,exoclock,nasa", "Exoplanet Watch → ExoClock → NASA"], ["nasa", "NASA Archive only"]];
   const getPath = (o, p) => p.split(".").reduce((a, k) => a?.[k], o);
   const setPath = (o, p, v) => { const ks = p.split("."); const last = ks.pop(); ks.reduce((a, k) => (a[k] ??= {}), o)[last] = v; };
   const root = () => JSON.parse(JSON.stringify({ ...S.cfg, app: S.app }));
   function renderSettings() {
     const r = root();
+    setDirty(false);
     $("settingsForm").innerHTML = FIELDS.map(([title, fs]) => `<fieldset><legend>${title}</legend>${fs.map(([path, label, type, extra]) => {
-      const v = getPath(r, path), id = "f_" + path.replace(/\./g, "_");
-      if (type === "mask") return `<label class="wide">${label}<textarea id="${id}" placeholder="e.g.\n90 45\n180 30">${(v || []).map((p) => p.join(" ")).join("\n")}</textarea></label>`;
-      if (type === "order") return `<label>${label}<select id="${id}">${ORDERS.map(([k, t]) => `<option value="${k}" ${k === (v || []).join(",") ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
-      if (type === "bool") return `<label>${label}<select id="${id}"><option value="1" ${v ? "selected" : ""}>Yes</option><option value="0" ${!v ? "selected" : ""}>No</option></select></label>`;
-      if (type === "select") return `<label>${label}<select id="${id}">${extra.map((o) => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select></label>`;
-      return `<label>${label}<input id="${id}" type="${type}" ${extra ? `step="${extra}"` : ""} value="${esc(v ?? "")}"></label>`;
+      const v = getPath(r, path), id = "f_" + path.replace(/\./g, "_"), help = HELP[path] ? ` title="${esc(HELP[path])}"` : "";
+      const lab = (cls = "") => `<label${cls}${help}>`;
+      if (type === "mask") return `${lab(' class="wide"')}${label}<textarea id="${id}" placeholder="e.g.\n90 45\n180 30">${(v || []).map((p) => p.join(" ")).join("\n")}</textarea></label>`;
+      if (type === "order") return `${lab()}${label}<select id="${id}">${ORDERS.map(([k, t]) => `<option value="${k}" ${k === (v || []).join(",") ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
+      if (type === "bool") return `${lab()}${label}<select id="${id}"><option value="1" ${v ? "selected" : ""}>Yes</option><option value="0" ${!v ? "selected" : ""}>No</option></select></label>`;
+      if (type === "select") return `${lab()}${label}<select id="${id}">${extra.map((o) => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select></label>`;
+      return `${lab()}${label}<input id="${id}" type="${type}" ${extra ? `step="${extra}"` : ""} ${PLACEHOLDER[path] ? `placeholder="${PLACEHOLDER[path]}"` : ""} value="${esc(v ?? "")}"></label>`;
     }).join("")}</fieldset>`).join("");
   }
+  function setDirty(on) { S.dirty = on; const b = $("btnSave"); b.classList.toggle("dirty", on); b.textContent = on ? "Save changes" : "Save"; }
   function saveSettings() {
     const r = root(); let bad = null;
     for (const [, fs] of FIELDS) for (const [path, label, type] of fs) {
@@ -440,7 +493,8 @@ const App = (() => {
     try { Intl.DateTimeFormat("en-GB", { timeZone: r.site.timezone }); } catch { toast("Unknown time zone – use a name like Europe/London."); return false; }
     S.app = r.app; delete r.app; S.cfg = Core.mergeConfig(Core.DEFAULTS, r);
     store.set("cfg", S.cfg); store.set("app", S.app); S.weekCache.clear();
-    renderCatalog(); applyLists(); toast("Settings saved."); return true;
+    setDirty(false); renderCatalog(); applyLists();
+    toast(!siteReady() ? "Settings saved – enter your latitude and longitude to plan." : !S.planets.length ? 'Settings saved. Next: <b>load the planet catalogue</b> on the Catalogue tab.' : "Settings saved – the plan has been updated.", 5000); return true;
   }
 
   // ------------------------------------------------------------------ NINA
@@ -499,16 +553,20 @@ const App = (() => {
           changes.push(`horizon (${S.cfg.horizon.mask.length} points)`);
         }
       } catch { /* no horizon file in profile */ }
-      store.set("cfg", S.cfg); S.weekCache.clear(); renderSettings(); renderCatalog(); replan();
+      store.set("cfg", S.cfg); S.weekCache.clear(); renderSettings(); renderCatalog(); replan(); renderLists();
       toast(changes.length ? `Imported from NINA: ${changes.join(", ")}.` : "NINA's profile had nothing to import.", 6000);
     } catch (err) { toast(`Couldn't read NINA's profile: ${esc(err.message)}`, 7000); }
   }
 
   // ------------------------------------------------------------------ wiring
+  const TABS = ["tonight", "week", "catalog", "settings", "help"];
   function showTab(t) {
-    document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
+    const was = document.querySelector("nav button.active")?.dataset.tab;
+    if (was === "settings" && t !== "settings" && S.dirty) toast("Your settings changes aren't saved yet – go back to <b>Settings</b> and press <b>Save changes</b>.", 7000);
+    document.querySelectorAll("nav button").forEach((b) => { b.classList.toggle("active", b.dataset.tab === t); b.setAttribute("aria-current", b.dataset.tab === t ? "page" : "false"); });
     document.querySelectorAll("main section").forEach((s) => s.classList.toggle("active", s.id === "tab-" + t));
-    if (t === "settings") renderSettings();
+    if (t === "settings" && !S.dirty) renderSettings();
+    if (t === "week" && siteReady() && S.planets.length && !$("btnWeek").disabled && S.weekFor !== S.date + "|" + $("weekNights").value + "|" + S.weekCache.size) planWeek();
     if (t === "tonight") requestAnimationFrame(() => S.plan && (drawGantt(), S.sel && drawAltChart(S.sel)));
   }
   function setNightMode(on) { document.documentElement.classList.toggle("night", on); store.set("night", on); $("btnNight").setAttribute("aria-pressed", on); if (S.plan) { drawGantt(); if (S.sel) drawAltChart(S.sel); } }
@@ -533,27 +591,37 @@ const App = (() => {
     drop.ondragleave = () => drop.classList.remove("over");
     drop.ondrop = (ev) => { ev.preventDefault(); drop.classList.remove("over"); const f = ev.dataTransfer.files[0]; if (f) importFile(f); };
     $("btnSave").onclick = saveSettings;
+    $("settingsForm").addEventListener("input", () => S.dirty || setDirty(true));
+    $("settingsForm").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.tagName === "INPUT") { ev.preventDefault(); saveSettings(); } });
+    $("toast").onclick = () => ($("toast").style.display = "none");
+    // buttons inside rendered empty states
+    document.querySelector("main").addEventListener("click", (ev) => {
+      const b = ev.target.closest("button[data-go],button[data-filter]"); if (!b || b.closest("#needSetup,#listsTip")) return;
+      if (b.dataset.go) showTab(b.dataset.go);
+      if (b.dataset.filter) { $("showFilter").value = b.dataset.filter; $("showFilter").dispatchEvent(new Event("change")); }
+    });
     $("btnEcImport").onclick = () => $("fileEC").click();
     $("fileEC").onchange = (ev) => { const f = ev.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => importExoClock(String(rd.result), "file " + f.name); rd.readAsText(f); ev.target.value = ""; };
     $("btnEcPaste").onclick = () => { $("pasteText").value = ""; $("dlgPaste").showModal(); };
     $("btnPasteNo").onclick = () => $("dlgPaste").close();
     $("btnPasteOk").onclick = () => { const t = $("pasteText").value; $("dlgPaste").close(); if (t.trim()) importExoClock(t, "pasted table"); };
-    $("btnEcClear").onclick = () => { S.lists.exoclock = null; try { localStorage.removeItem("tp.list.exoclock"); } catch {} applyLists(); };
+    $("btnEcClear").onclick = async () => { if (!(await confirmDlg("Clear the ExoClock target list? You'll need to import it again."))) return; S.lists.exoclock = null; try { localStorage.removeItem("tp.list.exoclock"); } catch {} applyLists(); };
     $("btnSchImport").onclick = () => $("fileSCH").click();
     $("fileSCH").onchange = (ev) => { const f = ev.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => importSchedule(String(rd.result), "file " + f.name); rd.readAsText(f); ev.target.value = ""; };
-    $("btnSchClear").onclick = () => { S.lists.schedule = null; try { localStorage.removeItem("tp.list.schedule"); } catch {} applyLists(); };
+    $("btnSchClear").onclick = async () => { if (!(await confirmDlg("Clear the imported ExoClock schedule?"))) return; S.lists.schedule = null; try { localStorage.removeItem("tp.list.schedule"); } catch {} applyLists(); };
     $("recTable").querySelector("tbody").onclick = (ev) => { const tr = ev.target.closest("tr[data-r]"); if (!tr) return; const r = S.plan.reconcile[+tr.dataset.r]; if (r.event) select(r.event); else toast(esc(r.reason)); };
     $("btnEpwMirror").onclick = () => fetchEPW([[S.app.epwMirrorURL, "Exoplanet Watch (weekly copy)"], [S.app.epwURL, "Exoplanet Watch"]]);
     $("btnEpwFetch").onclick = () => fetchEPW([[S.app.epwURL, "Exoplanet Watch"]]);
     $("btnEpwImport").onclick = () => $("fileEPW").click();
     $("fileEPW").onchange = (ev) => { const f = ev.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => importEPW(String(rd.result), "file " + f.name); rd.readAsText(f); ev.target.value = ""; };
-    $("btnEpwClear").onclick = () => { S.lists.epw = null; try { localStorage.removeItem("tp.list.epw"); } catch {} applyLists(); };
+    $("btnEpwClear").onclick = async () => { if (!(await confirmDlg("Clear the Exoplanet Watch list?"))) return; S.lists.epw = null; try { localStorage.removeItem("tp.list.epw"); } catch {} applyLists(); };
     $("showFilter").onchange = () => { S.cfg.projects.show = $("showFilter").value; store.set("cfg", S.cfg); S.weekCache.clear(); replan(); };
     $("listsTip").onclick = (ev) => ev.target.closest("button[data-go]") && showTab("catalog");
     $("btnNinaImport").onclick = ninaImport;
     $("btnWeek").onclick = planWeek;
     $("btnExportJSON").onclick = () => S.plan && download(`transit-plan-${S.date}.json`, planJSON(), "application/json");
     $("btnExportCSV").onclick = () => S.plan && download(`transit-plan-${S.date}.csv`, planCSV(), "text/csv");
+    $("ganttCanvas").onmousemove = (ev) => { const r = ev.target.getBoundingClientRect(), y = ev.clientY - r.top; ev.target.style.cursor = S.ganttHits.some((h) => y >= h.y0 && y <= h.y1) ? "pointer" : "default"; };
     $("rankTable").querySelector("tbody").onclick = (ev) => { const tr = ev.target.closest("tr[data-i]"); if (tr) select(S.plan.events[+tr.dataset.i]); };
     $("weekTable").querySelector("tbody").onclick = (ev) => { const tr = ev.target.closest("tr[data-d]"); if (tr) { setDate(tr.dataset.d); showTab("tonight"); } };
     $("ganttCanvas").onclick = (ev) => { const r = ev.target.getBoundingClientRect(), y = ev.clientY - r.top; const hit = S.ganttHits.find((h) => y >= h.y0 && y <= h.y1); if (hit) select(hit.e); };
@@ -575,7 +643,12 @@ const App = (() => {
       else if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && S.plan && S.plan.events.length) {
         ev.preventDefault(); const i = S.plan.events.indexOf(S.sel), j = Math.max(0, Math.min(S.plan.events.length - 1, i + (ev.key === "ArrowDown" ? 1 : -1))); select(S.plan.events[j]);
       } else if (ev.key === "n" || ev.key === "N") $("btnNight").click();
+      else if (ev.key === "t" || ev.key === "T") $("btnToday").click();
+      else if ((ev.key === "f" || ev.key === "F") && S.sel && $("btnFrame") && $("tab-tonight").classList.contains("active")) $("btnFrame").click();
+      else if (/^[1-5]$/.test(ev.key) && !document.querySelector("dialog[open]")) showTab(TABS[+ev.key - 1]);
     });
+    // keep the "now" marker moving
+    setInterval(() => { if (S.plan && $("tab-tonight").classList.contains("active") && !document.hidden) { drawGantt(); if (S.sel) drawAltChart(S.sel); } }, 60000);
     window.addEventListener("resize", () => { clearTimeout(init.rz); init.rz = setTimeout(() => S.plan && (drawGantt(), S.sel && drawAltChart(S.sel)), 150); });
 
     S.date = defaultDate(); $("nightDate").value = S.date;

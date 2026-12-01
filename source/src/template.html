@@ -17,7 +17,7 @@
   --primary:#2457c5; --primary-line:#3a6ee0; --primary-hover:#2c63db; --primary-text:#ffffff; --dotoff:#555;
 }
 html.night{
-  --bg:#000; --panel:#0d0000; --panel2:#160000; --line:#3a0000; --text:#ff4a3a; --muted:#a3261c;
+  --bg:#000; --panel:#0d0000; --panel2:#160000; --line:#3a0000; --text:#ff4a3a; --muted:#cc3322;
   --accent:#ff6a50; --good:#ff7a5c; --ok:#d9402c; --warn:#b02a1c; --bad:#7a160e;
   --cyan:#ff5a40; --orange:#c43020; --yellow:#ff8060; --canvasbg:#000; --twilight:#100000; --dark:#000;
   --primary:transparent; --primary-line:#ff6a50; --primary-hover:#200000; --primary-text:#ff7a5c; --dotoff:#3a0000;
@@ -53,12 +53,12 @@ section.active{display:block}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:16px}
 .card h2{margin:0 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);font-weight:600;display:flex;gap:10px;align-items:center}
 .card h2 .spacer{flex:1}
-.grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(380px,1fr);gap:16px;align-items:start}
-@media (max-width:1100px){.grid{grid-template-columns:1fr}}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(400px,36vw,580px);grid-template-areas:"rank detail" "rec detail";grid-template-rows:auto 1fr;gap:0 16px;align-items:start}
+.grid>#rankCard{grid-area:rank} .grid>#detail{grid-area:detail} .grid>#recCard{grid-area:rec}
+@media (max-width:1100px){.grid{grid-template-columns:1fr;grid-template-areas:"rank" "detail" "rec";grid-template-rows:auto}}
 .grid>*{min-width:0}
 #weekTable td:nth-child(1),#weekTable th:nth-child(1),#weekTable td:nth-child(5),#weekTable th:nth-child(5),#weekTable td:nth-child(7),#weekTable th:nth-child(7){text-align:left}
 .card h2 select{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 10px;min-height:40px;text-transform:none;letter-spacing:0;color:var(--text)}
-@media (max-width:760px){header h1{width:100%} main{padding:10px} .kv{grid-template-columns:repeat(2,1fr)} .summary{gap:8px 14px}}
 .muted{color:var(--muted)} .warn{color:var(--warn)} .good{color:var(--good)} .bad{color:var(--bad)}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
 .summary{display:flex;gap:18px;flex-wrap:wrap;font-size:15px}
@@ -68,6 +68,7 @@ canvas{display:block;width:100%;background:var(--canvasbg);border-radius:10px}
 table{border-collapse:collapse;width:100%;font-size:14.5px}
 td,th{padding:6px 7px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 th{color:var(--muted);font-weight:600;font-size:13px}
+th[title]{text-decoration:underline dotted;text-underline-offset:3px;cursor:help}
 td:nth-child(2),th:nth-child(2){text-align:left}
 tbody tr{cursor:pointer}
 tbody tr:hover{background:var(--panel2)}
@@ -86,20 +87,20 @@ ul.warns{margin:8px 0;padding-left:20px;color:var(--warn)}
 .empty button{margin:6px}
 .drop{border:2px dashed var(--line);border-radius:12px;padding:18px;text-align:center;color:var(--muted);margin-top:10px}
 .drop.over{border-color:var(--accent);color:var(--text)}
-.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:16px}
 .form fieldset{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0}
 .form legend{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.6px;padding:0 6px}
 .form label{display:grid;grid-template-columns:1fr 150px;gap:10px;align-items:center;margin:7px 0;font-size:15px}
 .form label.wide{grid-template-columns:1fr}
 .form input,.form select,.form textarea{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%}
 .form textarea{min-height:70px;font-family:ui-monospace,Consolas,monospace;font-size:13px}
-.hint{font-size:13px;color:var(--muted)}
+.hint{font-size:14px;color:var(--muted)}
 .demo-banner{display:none;background:var(--warn);color:var(--bg);font-weight:700;text-align:center;padding:7px 12px;border-radius:10px;margin-bottom:14px}
 body.demo .demo-banner{display:block}
 .progress{height:8px;background:var(--canvasbg);border-radius:6px;overflow:hidden;margin-top:10px;display:none}
 .progress.on{display:block}
 .progress>div{height:100%;width:0;background:var(--accent)}
-.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:12px 18px;border-radius:10px;display:none;z-index:50;max-width:90vw}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--accent);padding:12px 18px;border-radius:10px;display:none;z-index:50;max-width:min(640px,90vw);box-shadow:0 6px 24px rgba(0,0,0,.6);cursor:pointer}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:20px;max-width:520px;width:92vw}
 dialog::backdrop{background:rgba(0,0,0,.6)}
 .help h3{margin:18px 0 6px} .help li{margin:4px 0}
@@ -114,13 +115,63 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 20px}
 .tag.epw{border-color:var(--accent);color:var(--accent)}
 .tag.sch{border-color:var(--good);color:var(--good)}
 #recTable td:nth-child(2),#recTable th:nth-child(2),#recTable td:nth-child(7),#recTable th:nth-child(7){text-align:left;white-space:normal}
-.lists{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}
+.lists{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr));gap:16px}
 .lists>div{border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .lists h3{margin:0 0 6px;font-size:17px}
 .tip{background:var(--panel2);border:1px solid var(--line);border-left:5px solid var(--accent);border-radius:10px;padding:10px 14px;margin:10px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 table.preds{margin-top:10px;font-size:14px} table.preds td:first-child,table.preds th:first-child{text-align:left}
 dialog textarea{width:100%;min-height:220px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px;font-family:ui-monospace,Consolas,monospace;font-size:12px}
 details summary{cursor:pointer;color:var(--muted)}
+kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 6px;font:13px ui-monospace,Consolas,monospace}
+/* first-run checklist */
+.steps{list-style:none;margin:0 auto;padding:0;max-width:760px;text-align:left}
+.steps li{display:grid;grid-template-columns:40px 1fr;gap:4px 14px;padding:14px 0;border-bottom:1px solid var(--line)}
+.steps li:last-child{border-bottom:none}
+.steps .n{grid-row:span 2;width:36px;height:36px;border-radius:50%;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--muted)}
+.steps li.todo .n{border-color:var(--accent);color:var(--text)}
+.steps li.done .n{border-color:var(--good);color:var(--good)}
+.steps li.done b{color:var(--good)}
+.steps .t{font-size:17px}
+.steps .row{margin-top:4px}
+.intro{max-width:760px;margin:0 auto 6px;text-align:left;color:var(--muted)}
+/* gantt legend */
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin-top:8px;font-size:14px;color:var(--muted)}
+.legend i{display:inline-block;width:22px;height:11px;vertical-align:-1px;margin-right:6px;border-radius:2px}
+.lg-base{background:var(--accent);opacity:.3}
+.lg-tr{background:var(--accent)}
+.lg-unc{border:1.5px dashed var(--yellow)}
+.lg-plan{border:2px solid var(--good)}
+.lg-moon{height:4px!important;background:var(--yellow);opacity:.6}
+.lg-now{width:2px!important;height:14px!important;background:var(--text)}
+.lg-flip{color:var(--warn);font-style:normal}
+/* project list boxes show at a glance which are loaded */
+.lists>div.loaded{border-left:5px solid var(--good)}
+.lists h3 .tag{vertical-align:3px;margin-left:6px}
+.step-no{display:inline-flex;width:24px;height:24px;border-radius:50%;border:1.5px solid var(--muted);align-items:center;justify-content:center;font-size:13px;letter-spacing:0}
+#weekTable tbody tr td.valcell{min-width:150px}
+.vbar{display:inline-block;height:8px;border-radius:4px;background:var(--accent);opacity:.7;vertical-align:1px;margin-right:8px}
+#weekTable tr.zero td{color:var(--muted)}
+#weekTable td.open{color:var(--muted)}
+#weekTable tbody tr:hover td.open{color:var(--accent)}
+button.dirty{box-shadow:0 0 0 3px var(--warn)}
+#recTable td:nth-child(2){white-space:nowrap}
+#recTable td:nth-child(7){min-width:240px}
+.detail .actions{margin:10px 0 2px}
+/* hide secondary columns (also shown in the detail panel) where the table is squeezed */
+@media (min-width:1101px) and (max-width:1440px){#rankTable .opt{display:none}}
+@media (max-width:760px){
+  #rankTable .opt,#rankTable .opt2{display:none}
+  header{gap:8px;padding:8px 10px}
+  header h1{flex:1;order:-2}
+  #btnNight{order:-1}
+  .pill{font-size:13px;padding:4px 10px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+  .datenav{width:100%} .datenav input{flex:1;min-width:0}
+  nav{padding:0 4px;gap:0} nav button{padding:12px 9px;font-size:15px}
+  main{padding:10px} .card{padding:12px}
+  .kv{grid-template-columns:repeat(2,1fr)} .summary{gap:6px 14px}
+  .form label{grid-template-columns:1fr 130px}
+  .steps li{grid-template-columns:32px 1fr} .steps .n{width:30px;height:30px}
+}
 </style>
 </head>
 <body>
@@ -130,14 +181,14 @@ details summary{cursor:pointer;color:var(--muted)}
   <span class="pill" id="ninaPill" title="NINA Advanced API – click to test"><span class="dot" id="ninaDot"></span><span id="ninaText">NINA: not checked</span></span>
   <span class="spacer"></span>
   <div class="datenav">
-    <button class="icon" id="btnPrev" title="Previous night">◀</button>
-    <input type="date" id="nightDate" aria-label="Night of">
-    <button class="icon" id="btnNext" title="Next night">▶</button>
-    <button id="btnToday">Tonight</button>
+    <button class="icon" id="btnPrev" title="Previous night (←)" aria-label="Previous night">◀</button>
+    <input type="date" id="nightDate" aria-label="Night starting on" title="The evening the night starts">
+    <button class="icon" id="btnNext" title="Next night (→)" aria-label="Next night">▶</button>
+    <button id="btnToday" title="Jump to tonight (T)">Tonight</button>
   </div>
-  <button class="icon" id="btnNight" title="Red night mode" aria-pressed="false">🌙</button>
+  <button class="icon" id="btnNight" title="Red night mode (N)" aria-label="Red night mode" aria-pressed="false">🌙</button>
 </header>
-<nav>
+<nav aria-label="Sections">
   <button data-tab="tonight" class="active">Night plan</button>
   <button data-tab="week">Week ahead</button>
   <button data-tab="catalog">Catalogue</button>
@@ -152,28 +203,29 @@ details summary{cursor:pointer;color:var(--muted)}
     <div id="nightBody">
       <div class="card">
         <h2>Night <span class="spacer"></span>
-          <button id="btnExportJSON">Download plan (JSON)</button><button id="btnExportCSV">CSV</button></h2>
+          <button id="btnExportJSON" title="Save the whole night's plan as JSON (for sequence generation)">Download plan (JSON)</button><button id="btnExportCSV" title="Save the ranked transits as a spreadsheet">CSV</button></h2>
         <div class="summary" id="nightSummary"></div>
         <canvas id="ganttCanvas" height="260"></canvas>
-        <div class="hint" style="margin-top:6px">Bars: baseline (pale) · transit (solid) · timing uncertainty (outline) · ▲ meridian flip. Green outline = in the suggested plan. Click a bar or row for details.</div>
+        <div class="legend" id="ganttLegend"><span><i class="lg-base"></i>baseline</span><span><i class="lg-tr"></i>transit</span><span><i class="lg-unc"></i>timing uncertainty</span><span><i class="lg-plan"></i>in suggested plan</span><span><i class="lg-flip">▲</i>meridian flip</span><span><i class="lg-moon"></i>Moon up</span><span><i class="lg-now"></i>now</span><span class="muted">· click a bar or row for details</span></div>
       </div>
       <div class="grid">
-        <div class="card">
+        <div class="card" id="rankCard">
           <h2>Observable transits <span class="spacer"></span><span class="muted" id="rankNote" style="text-transform:none;letter-spacing:0"></span>
-            <select id="showFilter" title="Which transits to show"><option value="wanted">Projects' targets</option><option value="scheduled">In ExoClock's schedule</option><option value="exoclock">ExoClock targets only</option><option value="all">All transiting planets</option></select></h2>
+            <select id="showFilter" title="Which transits to show" aria-label="Show"><option value="wanted">Projects' targets</option><option value="scheduled">In ExoClock's schedule</option><option value="exoclock">ExoClock targets only</option><option value="all">All transiting planets</option></select></h2>
           <div class="tip" id="listsTip" style="display:none"><span>Load the <b>ExoClock</b> and <b>Exoplanet Watch</b> target lists so the plan favours transits the projects actually want.</span><button data-go="catalog">Load target lists</button></div>
           <div class="tablewrap"><table id="rankTable">
-            <thead><tr><th>#</th><th>Planet</th><th title="ExoClock priority / Exoplanet Watch observations">Wanted by</th><th>V</th><th title="Transit depth, parts per thousand">Depth</th><th>Ingress–Egress</th><th title="1σ uncertainty of predicted mid-transit, minutes">±Tc</th><th title="±Tc ÷ duration (ExoClock target < 0.083)">Stale</th><th>SNR</th><th>Min alt</th><th title="Meridian flip in baseline">Flip</th><th>Score</th></tr></thead>
+            <thead><tr><th title="Rank by score">#</th><th>Planet</th><th title="ExoClock priority · Sched = this transit is in your ExoClock schedule · EPW n = Exoplanet Watch observations so far">Wanted by</th><th class="opt" title="Host star V magnitude (brighter = lower)">V</th><th class="opt" title="Transit depth, parts per thousand">Depth</th><th title="Start and end of the transit, local time">Ingress–Egress</th><th class="opt2" title="1σ uncertainty of the predicted mid-transit, minutes">±Tc</th><th class="opt2" title="Staleness = ±Tc ÷ duration. Above 0.083 (1/12) ExoClock wants it re-timed – higher means your observation is worth more">Stale</th><th class="opt2" title="Predicted transit signal-to-noise for your rig">SNR</th><th class="opt2" title="Lowest altitude during the observation">Min alt</th><th title="▲ meridian flip in a baseline · ▲ mid = flip during the flat bottom of the transit">Flip</th><th title="Overall value of observing this transit (higher is better)">Score</th></tr></thead>
             <tbody></tbody></table></div>
           <div class="hint" id="rejectNote" style="margin-top:8px"></div>
         </div>
         <div class="card detail" id="detail">
           <div class="empty">Select a transit to see its altitude chart and send it to NINA.</div>
         </div>
-      </div>
-      <div class="card" id="recCard" style="display:none">
-        <h2>ExoClock's schedule tonight – checked against your rig <span class="spacer"></span><span class="muted" id="recNote" style="text-transform:none;letter-spacing:0"></span></h2>
-        <div class="tablewrap"><table id="recTable"><thead><tr><th>Scheduler mid</th><th>Planet</th><th>Priority</th><th>Min ap.</th><th>Our mid</th><th>Δ min</th><th>Verdict</th></tr></thead><tbody></tbody></table></div>
+        <div class="card" id="recCard" style="display:none">
+          <h2>ExoClock's schedule tonight – checked against your rig <span class="spacer"></span><span class="muted" id="recNote" style="text-transform:none;letter-spacing:0"></span></h2>
+          <div class="tablewrap"><table id="recTable"><thead><tr><th title="Mid-transit time from the ExoClock scheduler">Scheduler mid</th><th>Planet</th><th>Priority</th><th title="Minimum aperture ExoClock asks for">Min ap.</th><th title="Our predicted mid-transit">Our mid</th><th title="Our prediction minus the scheduler's, minutes">Δ min</th><th>Verdict</th></tr></thead><tbody></tbody></table></div>
+          <div class="hint" style="margin-top:6px">Click a row to open that transit.</div>
+        </div>
       </div>
     </div>
   </section>
@@ -183,15 +235,15 @@ details summary{cursor:pointer;color:var(--muted)}
       <h2>Week ahead <span class="spacer"></span>
         <select id="weekNights"><option value="7">7 nights</option><option value="14">14 nights</option></select>
         <button class="primary" id="btnWeek">Plan</button></h2>
-      <div class="hint">Plans each night from the date in the header. Pick the clearest forecast night from the list, then click it to open that night's plan.</div>
+      <div class="hint">Each night starting from the date in the header. Compare with the weather forecast, then click a night to open its plan. ★ = most valuable night.</div>
       <div class="progress" id="weekProg"><div></div></div>
-      <div class="tablewrap"><table id="weekTable"><thead><tr><th>Night</th><th>Dark hours</th><th>Moon</th><th>Transits</th><th>Best target</th><th>Best score</th><th>Suggested plan</th><th>Plan value</th></tr></thead><tbody></tbody></table></div>
+      <div class="tablewrap"><table id="weekTable"><thead><tr><th>Night</th><th title="Hours with the Sun below your darkness limit">Dark hours</th><th title="Moon illumination at midnight">Moon</th><th title="Observable transits that pass your filters">Transits</th><th>Best target</th><th>Best score</th><th title="Start time and planet of each transit in the suggested plan">Suggested plan</th><th title="Sum of the scores in the suggested plan">Plan value</th><th></th></tr></thead><tbody><tr><td colspan="9" class="empty" style="text-align:center">Press <b>Plan</b> to compare the coming nights.</td></tr></tbody></table></div>
     </div>
   </section>
 
   <section id="tab-catalog">
     <div class="card">
-      <h2>Planet catalogue</h2>
+      <h2><span class="step-no">1</span> Planet catalogue <span class="muted" style="text-transform:none;letter-spacing:0">– required</span></h2>
       <p id="catStatus" class="muted"></p>
       <div class="row">
         <button class="primary" id="btnFetchMirror">Update catalogue</button>
@@ -204,10 +256,10 @@ details summary{cursor:pointer;color:var(--muted)}
       <p class="hint"><b>Update catalogue</b> loads the NASA Exoplanet Archive copy that this app's GitHub workflow refreshes every Monday, falling back to NASA directly. Browsers usually block the direct NASA download (cross-origin rules); if both fail, <a id="lnkTap" target="_blank" rel="noopener">open the NASA query in a new tab</a>, save the CSV and import it.</p>
     </div>
     <div class="card">
-      <h2>Project target lists – what the projects want observed</h2>
+      <h2><span class="step-no">2</span> Project target lists <span class="muted" style="text-transform:none;letter-spacing:0">– recommended: what ExoClock and Exoplanet Watch want observed</span></h2>
       <div class="lists">
-        <div>
-          <h3>ExoClock scheduler (ExoWorlds Spies) – recommended</h3>
+        <div id="boxSch">
+          <h3>ExoClock scheduler (ExoWorlds Spies) <span class="tag sch">recommended</span></h3>
           <p id="schStatus" class="muted"></p>
           <div class="row">
             <button class="primary" id="btnSchImport">Import schedule CSV…</button>
@@ -218,7 +270,7 @@ details summary{cursor:pointer;color:var(--muted)}
           <p class="hint">ExoClock's own scheduler. Enter your latitude/longitude, aperture (inches), time zone 0 and your minimum altitude, choose <b>7 or 30 days</b>, export <b>CSV</b> and import it here. The planner then checks every scheduled transit against your mount's meridian flip, the Moon and your NINA horizon, and shows why any are left out.</p>
           <details><summary>Matching details</summary><div id="schMatch" class="hint"></div></details>
         </div>
-        <div>
+        <div id="boxEc">
           <h3>ExoClock (ESA Ariel)</h3>
           <p id="ecStatus" class="muted"></p>
           <div class="row">
@@ -230,7 +282,7 @@ details summary{cursor:pointer;color:var(--muted)}
           <p class="hint">Log in at <a href="https://www.exoclock.space/database/planets" target="_blank" rel="noopener">ExoClock → planet database ↗</a>, then either save the page (Ctrl+S, “Webpage, HTML only”) and import it, or select the table, copy, and paste it here. The app reads each planet's <b>priority</b> and, if the columns are there, ExoClock's ephemeris.</p>
           <details id="ecDetails"><summary>Matching details</summary><div id="ecMatch" class="hint"></div></details>
         </div>
-        <div>
+        <div id="boxEpw">
           <h3>Exoplanet Watch (NASA)</h3>
           <p id="epwStatus" class="muted"></p>
           <div class="row">
@@ -249,7 +301,8 @@ details summary{cursor:pointer;color:var(--muted)}
 
   <section id="tab-settings">
     <div class="card">
-      <h2>Settings <span class="spacer"></span><button id="btnNinaImport">Import site, horizon &amp; flip from NINA</button><button class="primary" id="btnSave">Save</button></h2>
+      <h2>Settings <span class="spacer"></span><button id="btnNinaImport">Import site, horizon &amp; flip from NINA</button><button class="primary" id="btnSave" title="Save settings (Enter)">Save</button></h2>
+      <p class="hint" style="margin-top:0">Hover a label for an explanation. Changes apply when you press <b>Save</b> (or Enter in a field).</p>
       <div class="form" id="settingsForm"></div>
     </div>
   </section>
@@ -260,7 +313,7 @@ details summary{cursor:pointer;color:var(--muted)}
       <ol>
         <li><b>Settings:</b> enter your site, or use <i>Import from NINA</i> to read the latitude/longitude, horizon and meridian-flip limits from your active NINA profile.</li>
         <li><b>Catalogue:</b> update from the NASA Exoplanet Archive (cached on this device; refresh weekly), then load the <b>ExoClock</b> and <b>Exoplanet Watch</b> target lists so the plan shows what the projects want.</li>
-        <li><b>Week ahead:</b> compare the next 7–14 nights against the forecast.</li>
+        <li><b>Week ahead:</b> compare the next 7–14 nights against the forecast and click the clearest one.</li>
         <li><b>Night plan:</b> the ranked list and timeline. Select a transit, then <i>Frame in NINA</i> or <i>Set sequence target</i>.</li>
         <li>After the night: reduce with EXOTIC and submit to AAVSO / ExoClock.</li>
       </ol>
@@ -278,14 +331,14 @@ details summary{cursor:pointer;color:var(--muted)}
       <h3>NINA</h3>
       <p>Needs the <b>Advanced API</b> plugin with its API enabled (default port 1888). The hosted version may ask permission to reach devices on your local network; allow it. If that's blocked, open the downloaded single-file version instead. <i>Frame in NINA</i> needs the Framing Assistant opened once in the session.</p>
       <h3>Keyboard</h3>
-      <p><kbd>←</kbd>/<kbd>→</kbd> previous/next night · <kbd>↑</kbd>/<kbd>↓</kbd> move through transits · <kbd>N</kbd> night mode</p>
+      <p><kbd>←</kbd>/<kbd>→</kbd> previous/next night · <kbd>T</kbd> tonight · <kbd>↑</kbd>/<kbd>↓</kbd> move through transits · <kbd>F</kbd> frame the selected transit in NINA · <kbd>N</kbd> night mode · <kbd>1</kbd>–<kbd>5</kbd> switch tabs</p>
     </div>
   </section>
   <footer>Transit Planner __APP_VERSION__ · data: NASA Exoplanet Archive, ExoClock, Exoplanet Watch · everything runs in your browser</footer>
 </main>
 <dialog id="dlgConfirm"><p id="confirmText"></p><div class="row" style="justify-content:flex-end"><button id="btnConfirmNo">Cancel</button><button class="primary" id="btnConfirmOk">Go</button></div></dialog>
 <dialog id="dlgPaste"><h3 style="margin-top:0">Paste the ExoClock planet table</h3><textarea id="pasteText" placeholder="Select the whole table on ExoClock's planet database page, copy, and paste here"></textarea><div class="row" style="justify-content:flex-end"><button id="btnPasteNo">Cancel</button><button class="primary" id="btnPasteOk">Import</button></div></dialog>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite" title="Click to dismiss"></div>
 <script>
 /*__CORE__*/
 </script>

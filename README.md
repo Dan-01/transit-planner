@@ -29,7 +29,7 @@ A browser-based planner for **exoplanet transit-timing observations** (NASA Exop
   * Each transit is weighted by its ExoClock priority (Alert ×2, High ×1.5, Medium ×1, Low ×0.6).
   * Predictions use ExoClock's ephemeris first, then Exoplanet Watch's, then NASA's.
   * Every transit shows the other sources' predictions, so disagreements stand out.
-* Red night theme, keyboard shortcuts (← → nights, ↑ ↓ transits, N night mode), demo mode, works offline once installed.
+* Red night theme, keyboard shortcuts (← → nights, T tonight, ↑ ↓ transits, F frame in NINA, N night mode, 1–5 tabs), demo mode, works offline once installed.
 
 Everything runs locally in the browser.
 
