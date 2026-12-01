@@ -233,6 +233,7 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
   <section id="tab-week">
     <div class="card">
       <h2>Week ahead <span class="spacer"></span>
+        <select id="weekFilter" title="Which transits to plan – the same setting as the Night plan's filter" aria-label="Show"><option value="wanted">Projects' targets</option><option value="scheduled">In ExoClock's schedule</option><option value="exoclock">ExoClock targets only</option><option value="all">All transiting planets</option></select>
         <select id="weekNights"><option value="7">7 nights</option><option value="14">14 nights</option></select>
         <button class="primary" id="btnWeek">Plan</button></h2>
       <div class="hint">Each night starting from the date in the header. Compare with the weather forecast, then click a night to open its plan. ★ = most valuable night.</div>

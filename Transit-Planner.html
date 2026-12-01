@@ -233,6 +233,7 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
   <section id="tab-week">
     <div class="card">
       <h2>Week ahead <span class="spacer"></span>
+        <select id="weekFilter" title="Which transits to plan – the same setting as the Night plan's filter" aria-label="Show"><option value="wanted">Projects' targets</option><option value="scheduled">In ExoClock's schedule</option><option value="exoclock">ExoClock targets only</option><option value="all">All transiting planets</option></select>
         <select id="weekNights"><option value="7">7 nights</option><option value="14">14 nights</option></select>
         <button class="primary" id="btnWeek">Plan</button></h2>
       <div class="hint">Each night starting from the date in the header. Compare with the weather forecast, then click a night to open its plan. ★ = most valuable night.</div>
@@ -334,7 +335,7 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
       <p><kbd>←</kbd>/<kbd>→</kbd> previous/next night · <kbd>T</kbd> tonight · <kbd>↑</kbd>/<kbd>↓</kbd> move through transits · <kbd>F</kbd> frame the selected transit in NINA · <kbd>N</kbd> night mode · <kbd>1</kbd>–<kbd>5</kbd> switch tabs</p>
     </div>
   </section>
-  <footer>Transit Planner 2026.12.01+38dc9e9 · data: NASA Exoplanet Archive, ExoClock, Exoplanet Watch · everything runs in your browser</footer>
+  <footer>Transit Planner 2026.12.01+f617959 · data: NASA Exoplanet Archive, ExoClock, Exoplanet Watch · everything runs in your browser</footer>
 </main>
 <dialog id="dlgConfirm"><p id="confirmText"></p><div class="row" style="justify-content:flex-end"><button id="btnConfirmNo">Cancel</button><button class="primary" id="btnConfirmOk">Go</button></div></dialog>
 <dialog id="dlgPaste"><h3 style="margin-top:0">Paste the ExoClock planet table</h3><textarea id="pasteText" placeholder="Select the whole table on ExoClock's planet database page, copy, and paste here"></textarea><div class="row" style="justify-content:flex-end"><button id="btnPasteNo">Cancel</button><button class="primary" id="btnPasteOk">Import</button></div></dialog>
@@ -1196,8 +1197,7 @@ const App = (() => {
     } else { $("schStatus").textContent = "Not loaded."; $("schMatch").textContent = ""; }
     $("boxSch").classList.toggle("loaded", !!sc); $("boxEc").classList.toggle("loaded", !!ec); $("boxEpw").classList.toggle("loaded", !!ep);
     if (siteReady()) $("lnkSch").title = `Use latitude ${S.cfg.site.latitude}, longitude ${S.cfg.site.longitude}, aperture ${(S.cfg.photometry.aperture_cm / 2.54).toFixed(1)} in, horizon ${S.cfg.horizon.min_altitude_deg}°`;
-    $("showFilter").value = S.cfg.projects.show;
-    $("showFilter").style.display = listsLoaded() ? "" : "none";
+    for (const id of ["showFilter", "weekFilter"]) { $(id).value = S.cfg.projects.show; $(id).style.display = listsLoaded() ? "" : "none"; }
   }
   function importExoClock(text, source) {
     try {
@@ -1706,7 +1706,14 @@ const App = (() => {
     $("btnEpwImport").onclick = () => $("fileEPW").click();
     $("fileEPW").onchange = (ev) => { const f = ev.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => importEPW(String(rd.result), "file " + f.name); rd.readAsText(f); ev.target.value = ""; };
     $("btnEpwClear").onclick = async () => { if (!(await confirmDlg("Clear the Exoplanet Watch list?"))) return; S.lists.epw = null; try { localStorage.removeItem("tp.list.epw"); } catch {} applyLists(); };
-    $("showFilter").onchange = () => { S.cfg.projects.show = $("showFilter").value; store.set("cfg", S.cfg); S.weekCache.clear(); replan(); };
+    // One filter shared by the Night plan and Week ahead.
+    const setFilter = (v) => {
+      S.cfg.projects.show = v; store.set("cfg", S.cfg); S.weekCache.clear();
+      $("showFilter").value = $("weekFilter").value = v; replan();
+      if ($("tab-week").classList.contains("active")) planWeek();
+    };
+    $("showFilter").onchange = () => setFilter($("showFilter").value);
+    $("weekFilter").onchange = () => setFilter($("weekFilter").value);
     $("listsTip").onclick = (ev) => ev.target.closest("button[data-go]") && showTab("catalog");
     $("btnNinaImport").onclick = ninaImport;
     $("btnWeek").onclick = planWeek;

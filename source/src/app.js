@@ -105,8 +105,7 @@ const App = (() => {
     } else { $("schStatus").textContent = "Not loaded."; $("schMatch").textContent = ""; }
     $("boxSch").classList.toggle("loaded", !!sc); $("boxEc").classList.toggle("loaded", !!ec); $("boxEpw").classList.toggle("loaded", !!ep);
     if (siteReady()) $("lnkSch").title = `Use latitude ${S.cfg.site.latitude}, longitude ${S.cfg.site.longitude}, aperture ${(S.cfg.photometry.aperture_cm / 2.54).toFixed(1)} in, horizon ${S.cfg.horizon.min_altitude_deg}°`;
-    $("showFilter").value = S.cfg.projects.show;
-    $("showFilter").style.display = listsLoaded() ? "" : "none";
+    for (const id of ["showFilter", "weekFilter"]) { $(id).value = S.cfg.projects.show; $(id).style.display = listsLoaded() ? "" : "none"; }
   }
   function importExoClock(text, source) {
     try {
@@ -615,7 +614,14 @@ const App = (() => {
     $("btnEpwImport").onclick = () => $("fileEPW").click();
     $("fileEPW").onchange = (ev) => { const f = ev.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => importEPW(String(rd.result), "file " + f.name); rd.readAsText(f); ev.target.value = ""; };
     $("btnEpwClear").onclick = async () => { if (!(await confirmDlg("Clear the Exoplanet Watch list?"))) return; S.lists.epw = null; try { localStorage.removeItem("tp.list.epw"); } catch {} applyLists(); };
-    $("showFilter").onchange = () => { S.cfg.projects.show = $("showFilter").value; store.set("cfg", S.cfg); S.weekCache.clear(); replan(); };
+    // One filter shared by the Night plan and Week ahead.
+    const setFilter = (v) => {
+      S.cfg.projects.show = v; store.set("cfg", S.cfg); S.weekCache.clear();
+      $("showFilter").value = $("weekFilter").value = v; replan();
+      if ($("tab-week").classList.contains("active")) planWeek();
+    };
+    $("showFilter").onchange = () => setFilter($("showFilter").value);
+    $("weekFilter").onchange = () => setFilter($("weekFilter").value);
     $("listsTip").onclick = (ev) => ev.target.closest("button[data-go]") && showTab("catalog");
     $("btnNinaImport").onclick = ninaImport;
     $("btnWeek").onclick = planWeek;
