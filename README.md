@@ -4,7 +4,10 @@ A browser-based planner for **exoplanet transit-timing observations** (NASA Exop
 
 * **Night plan:** ranks tonight's observable transits by how stale each ephemeris is and how good your light curve is likely to be. Includes a timeline of every candidate and a suggested set that doesn't overlap.
 * **Altitude chart** for each transit, showing darkness, your horizon, the Moon, the transit and its timing uncertainty, the meridian, and when the mount will flip.
-* **HEQ5 meridian-flip handling:** the flip is scheduled into a baseline, and transits that would need a flip mid-transit are left out.
+* **HEQ5 meridian-flip handling:** NINA picks the exact flip moment, so the whole span from "flip from" to "must flip by" (plus the flip itself) has to be safe.
+  * A flip is allowed in a baseline.
+  * A flip is also allowed during the **flat bottom** of the transit, between 2nd and 3rd contact. That flat part is worked out from T14, the depth and the impact parameter, then shrunk by the timing uncertainty and a margin. Each half then keeps its own baseline and one contact, so the mid-time can be recovered by normalising the halves separately before fitting. These transits are marked **▲ mid** and the score is multiplied by 0.8.
+  * Transits are rejected when the flip could land in ingress or egress, when the transit is grazing, or when the impact parameter is unknown.
 * **Week ahead:** compares the next 7–14 nights so you can match them against the forecast.
 * **NINA integration** (Advanced API plugin):
   * import your site, horizon and meridian-flip settings from the active profile

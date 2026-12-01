@@ -14,7 +14,7 @@ COLUMNS = [
     "pl_name", "hostname", "ra", "dec", "sy_vmag",
     "pl_orbper", "pl_orbpererr1", "pl_orbpererr2",
     "pl_tranmid", "pl_tranmiderr1", "pl_tranmiderr2",
-    "pl_trandur", "pl_trandep", "pl_ratror", "pl_rade", "st_rad",
+    "pl_trandur", "pl_trandep", "pl_ratror", "pl_rade", "st_rad", "pl_imppar",
 ]
 
 

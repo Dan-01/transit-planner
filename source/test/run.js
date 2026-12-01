@@ -28,7 +28,8 @@ ok(maxAbs(bErr) < 10, `BJD_TDB → UTC max error ${maxAbs(bErr).toFixed(2)} s`);
 // ---------------------------------------------------------------- planner parity vs Python
 const cat = C.parseCatalog(fs.readFileSync(path.join(REF, 'synthetic.csv'), 'utf8'));
 ok(cat.planets.length === 1200 && cat.skipped.length === 0, `catalogue parsed: ${cat.planets.length} planets`);
-const cfg = C.mergeConfig(C.DEFAULTS, { site: { latitude: 51.5, longitude: -0.1, elevation_m: 50, timezone: 'Europe/London' } });
+// Parity with the Python reference, which never allows a mid-transit flip.
+const cfg = C.mergeConfig(C.DEFAULTS, { site: { latitude: 51.5, longitude: -0.1, elevation_m: 50, timezone: 'Europe/London' }, mount: { allow_flip_in_transit: false } });
 for (const d of ['2026-01-15', '2026-06-21', '2026-12-05']) {
   const ref = JSON.parse(fs.readFileSync(path.join(REF, `plan_${d}.json`)));
   const t0 = Date.now(); const plan = C.planNight(cat.planets, d, cfg); const ms = Date.now() - t0;
@@ -148,6 +149,28 @@ ok(q.planets[0] && q.planets[0].name === 'WASP-1, b', 'quoted CSV fields');
   ok(fake && fake.planet.fixedEvents && (fake.verdict === 'ok' || fake.verdict === 'rejected'), `planet missing from catalogue planned from scheduler times (${fake && (fake.reason || 'ok')})`);
   const onlySched = C.planNight(PS, '2026-12-05', C.mergeConfig(cfgS, { projects: { show: 'scheduled' } }));
   ok(onlySched.events.every((e) => e.sched), 'filter: only transits in the schedule');
+}
+
+// ---------------------------------------------------------------- meridian flip during the flat bottom
+{
+  const cfgF = C.mergeConfig(C.DEFAULTS, { site: { latitude: 51.5, longitude: -0.1, elevation_m: 50, timezone: 'Europe/London' } });
+  ok(Math.abs(C.ingressMin({ planet: { impact: 0, depthPpt: 10 }, durMin: 180 }) - 16.36) < 0.05, 'ingress duration, central transit (k=0.1, T14=180 min → 16.4 min)');
+  ok(C.ingressMin({ planet: { impact: 0.9, depthPpt: 10 }, durMin: 180 }) === null && C.ingressMin({ planet: { impact: null, depthPpt: 10 }, durMin: 180 }) === null, 'grazing or unknown impact parameter → no flat bottom assumed');
+  // A planet whose mid-transit is at 22:00 UTC; choose RA so the meridian falls at a chosen time.
+  const tc = C.jdFromMs(Date.UTC(2026, 11, 5, 22, 0));
+  const raAt = (h, m) => { const jd = C.jdFromMs(Date.UTC(2026, 11, 5, h, m)); const lst = C.lstDeg(jd, -0.1); const p = C.precess(lst, 50, C.ttFromUtc(jd)); return lst - (p.ra - lst); };
+  const mk = (name, ra, b) => ({ name, host: name, ra, dec: 50, vmag: 10.5, period: 3, periodErr: 1e-7, t0: C.ttFromUtc(C.bjdToUtcJd(tc, ra, 50)) - (C.bjdToUtcJd(tc, ra, 50) - tc) * 2 - 300 * 3, t0Err: 0.0002, durationH: 4, depthPpt: 15, impact: b });
+  // Make t0 consistent: find BJD whose UTC arrival is tc (one fixed-point step is enough).
+  const fix = (p) => { let bjd = tc + 69.184 / 86400; for (let i = 0; i < 3; i++) bjd += tc - C.bjdToUtcJd(bjd, p.ra, p.dec); p.t0 = bjd - 300 * p.period; return p; };
+  const mid = fix(mk('MID-FLIP b', raAt(22, 0), 0.3)), edge = fix(mk('EDGE-FLIP b', raAt(20, 15), 0.3)), nob = fix(mk('NOB-FLIP b', raAt(22, 0), null));
+  const plan = C.planNight([mid, edge, nob], '2026-12-05', cfgF);
+  const em = plan.events.find((e) => e.planet === mid);
+  ok(em && em.flip.status === 'in_transit' && em.flip.flip >= em.flip.bottomStart && em.flip.flipLatest + 5 / 1440 <= em.flip.bottomEnd, `flip during the flat bottom accepted (flip ${C.isoUTC(em && em.flip.flip)}, bottom ${em && C.isoUTC(em.flip.bottomStart)}–${em && C.isoUTC(em.flip.bottomEnd)})`);
+  ok(em && em.flip_penalty === 0.8 && em.warnings.some((w) => /separate baselines/.test(w)), 'mid-transit flip is penalised and flagged for reduction');
+  ok(!plan.events.find((e) => e.planet === edge), 'flip that would land in ingress is rejected');
+  ok(!plan.events.find((e) => e.planet === nob), 'flip with unknown impact parameter is rejected');
+  const off = C.planNight([mid], '2026-12-05', C.mergeConfig(cfgF, { mount: { allow_flip_in_transit: false } }));
+  ok(off.events.length === 0, 'setting off → mid-transit flips rejected');
 }
 
 process.exit(fail ? 1 : 0);

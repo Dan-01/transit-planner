@@ -136,9 +136,9 @@ def test_night_plan_constraints(cfg, tmp_path):
 
 
 def test_flip_scheduled_in_baseline(cfg, tmp_path):
-    # 2h transit at 22:00 -> ingress 21:00. Meridian ~20:25 so the 5-15 min flip window
-    # (20:30-20:40) sits before ingress-15 min guard and before window end.
-    rows = [planet_row("BASE-1 b", ra_on_meridian(utc(20, 25)), 50, utc(22), t0_err=0.00005)]
+    # 2h transit at 22:00 -> ingress 21:00. Meridian ~20:15-20:20 (J2000 vs date) so the whole possible flip span
+    # (20:25-20:35, +5 min to flip) ends before the ingress-15 min guard.
+    rows = [planet_row("BASE-1 b", ra_on_meridian(utc(20, 15)), 50, utc(22), t0_err=0.00005)]
     write_csv(tmp_path / "c.csv", rows)
     planets, _ = load_catalog(tmp_path / "c.csv")
     plan = plan_night(planets, NIGHT, cfg)

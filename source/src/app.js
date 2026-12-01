@@ -195,7 +195,7 @@ const App = (() => {
       ? `<span>Dark <b>${hm(n.darkStart)}–${hm(n.darkEnd)}</b> (${darkH} h, Sun &lt; ${S.cfg.night.sun_max_altitude_deg}°)</span><span>Moon <b>${Math.round(moonMid * 100)}%</b></span><span><b>${P.events.length}</b> observable transits</span><span>Suggested plan: <b>${P.schedule.length}</b> target${P.schedule.length === 1 ? "" : "s"}, value <b>${planVal.toFixed(0)}</b></span>`
       : `<span class="warn">No darkness tonight (Sun never below ${S.cfg.night.sun_max_altitude_deg}°).</span>`;
     const tb = $("rankTable").querySelector("tbody"); const planSet = new Set(P.schedule);
-    tb.innerHTML = P.events.slice(0, 60).map((e, i) => `<tr data-i="${i}" class="${e === S.sel ? "sel" : ""}"><td>${i + 1}</td><td>${esc(e.planet.name)} ${planSet.has(e) ? '<span class="tag plan">plan</span>' : ""}</td><td style="text-align:left">${badges(e.planet, e)}</td><td>${e.planet.vmag.toFixed(1)}</td><td>${e.planet.depthPpt.toFixed(1)}</td><td>${hm(e.pred.ingress)}–${hm(e.pred.egress)}</td><td>${e.pred.fromSchedule ? "–" : e.pred.sigmaMin.toFixed(1)}</td><td>${e.pred.fromSchedule ? "–" : e.pred.staleness.toFixed(3)}</td><td>${e.snr.toFixed(0)}</td><td>${e.minAlt.toFixed(0)}°</td><td>${e.flip.status === "in_baseline" ? '<span class="tag flip" title="Meridian flip in a baseline">▲</span>' : ""}</td><td><b>${e.score.toFixed(1)}</b></td></tr>`).join("")
+    tb.innerHTML = P.events.slice(0, 60).map((e, i) => `<tr data-i="${i}" class="${e === S.sel ? "sel" : ""}"><td>${i + 1}</td><td>${esc(e.planet.name)} ${planSet.has(e) ? '<span class="tag plan">plan</span>' : ""}</td><td style="text-align:left">${badges(e.planet, e)}</td><td>${e.planet.vmag.toFixed(1)}</td><td>${e.planet.depthPpt.toFixed(1)}</td><td>${hm(e.pred.ingress)}–${hm(e.pred.egress)}</td><td>${e.pred.fromSchedule ? "–" : e.pred.sigmaMin.toFixed(1)}</td><td>${e.pred.fromSchedule ? "–" : e.pred.staleness.toFixed(3)}</td><td>${e.snr.toFixed(0)}</td><td>${e.minAlt.toFixed(0)}°</td><td>${e.flip.status === "in_baseline" ? '<span class="tag flip" title="Meridian flip in a baseline">▲</span>' : e.flip.status === "in_transit" ? '<span class="tag flip mid" title="Meridian flip during the flat bottom of the transit – reduce the halves separately">▲ mid</span>' : ""}</td><td><b>${e.score.toFixed(1)}</b></td></tr>`).join("")
       || `<tr><td colspan="12" class="empty" style="text-align:center">No transits pass the constraints tonight.</td></tr>`;
     $("rankNote").textContent = P.events.length > 60 ? `top 60 of ${P.events.length}` : "";
     $("listsTip").style.display = listsLoaded() || S.demo ? "none" : "flex";
@@ -212,7 +212,7 @@ const App = (() => {
     const ok = rec.filter((r) => r.verdict === "ok").length;
     $("recNote").textContent = rec.length ? `${ok} of ${rec.length} observable with your rig` : "";
     $("recTable").querySelector("tbody").innerHTML = rec.map((r, i) => {
-      const v = r.verdict === "ok" ? `<span class="good">✓ ${planSet.has(r.event) ? "in plan" : "observable"}</span> (score ${r.event.score.toFixed(1)})`
+      const v = r.verdict === "ok" ? `<span class="good">✓ ${planSet.has(r.event) ? "in plan" : "observable"}</span> (score ${r.event.score.toFixed(1)})${r.event.flip.status === "in_transit" ? ` · <span class="warn">flip mid-transit ${hm(r.event.flip.flip)}</span>` : ""}`
         : r.verdict === "missing" ? `<span class="warn">⚠ ${esc(r.reason)}</span>` : `<span class="muted">✗ ${esc(r.reason)}</span>`;
       return `<tr data-r="${i}"><td>${hm(r.sched.tMid)}</td><td>${esc(r.sched.name)}</td><td><span class="tag p-${r.sched.priority}">${EC_PRIORITY_LABEL[r.sched.priority] || r.sched.priority}</span></td><td>${r.sched.minAperture != null ? r.sched.minAperture.toFixed(1) + "″" : "–"}</td><td>${r.ourTc != null ? hm(r.ourTc) : "–"}</td><td>${r.deltaMin != null && !r.planet.fixedEvents ? (r.deltaMin >= 0 ? "+" : "") + r.deltaMin.toFixed(1) : "–"}</td><td>${v}</td></tr>`;
     }).join("") || `<tr><td colspan="7" class="empty" style="text-align:center">No transits in the imported schedule tonight${Core.msFromJd(S.lists.schedule.last) < Core.msFromJd(S.plan.night.jd[0]) ? " – the schedule ends before this night; export a new one" : ""}.</td></tr>`;
@@ -268,7 +268,7 @@ const App = (() => {
       g.strokeStyle = css("--yellow"); g.lineWidth = 1; g.strokeRect(x(e.protStart), y - 2, x(e.protEnd) - x(e.protStart), bh + 4);
       if (planSet.has(e)) { g.strokeStyle = css("--good"); g.lineWidth = 2; g.strokeRect(x(e.obsStart) - 1, y - 4, x(e.obsEnd) - x(e.obsStart) + 2, bh + 8); }
       if (e === S.sel) { g.strokeStyle = css("--text"); g.lineWidth = 1; g.setLineDash([3, 3]); g.strokeRect(2, y - 5, w - 4, bh + 10); g.setLineDash([]); }
-      if (e.flip.flip) { const fx = x(e.flip.flip); g.fillStyle = css("--warn"); g.beginPath(); g.moveTo(fx, y + bh + 4); g.lineTo(fx - 5, y + bh + 10); g.lineTo(fx + 5, y + bh + 10); g.fill(); }
+      if (e.flip.flip) { const fx = x(e.flip.flip); g.fillStyle = e.flip.status === "in_transit" ? css("--orange") : css("--warn"); g.beginPath(); g.moveTo(fx, y + bh + 4); g.lineTo(fx - 5, y + bh + 10); g.lineTo(fx + 5, y + bh + 10); g.fill(); }
       S.ganttHits.push({ y0: y - 5, y1: y + bh + 10, e });
     });
     g.lineWidth = 1;
@@ -297,6 +297,10 @@ const App = (() => {
     line((i) => n.moonAlt[i], css("--muted"), [2, 4], 1.5);
     line((i) => tr.alt[i], css("--text"), [], 2.5);
     if (e.flip.meridian) { g.strokeStyle = css("--muted"); g.setLineDash([4, 4]); g.beginPath(); g.moveTo(x(e.flip.meridian), top); g.lineTo(x(e.flip.meridian), bottom); g.stroke(); g.setLineDash([]); }
+    if (e.flip.flip) {
+      g.fillStyle = css("--warn"); g.globalAlpha = 0.35; g.fillRect(x(e.flip.flip), top, Math.max(2, x(e.flip.flipLatest + S.cfg.mount.flip_duration_min / 1440) - x(e.flip.flip)), bottom - top); g.globalAlpha = 1;
+      if (e.flip.bottomStart) { g.strokeStyle = css("--orange"); g.setLineDash([1, 3]); [e.flip.bottomStart, e.flip.bottomEnd].forEach((t) => { g.beginPath(); g.moveTo(x(t), top); g.lineTo(x(t), bottom); g.stroke(); }); g.setLineDash([]); }
+    }
     if (e.flip.flip) { const fx = x(e.flip.flip); g.fillStyle = css("--warn"); g.beginPath(); g.moveTo(fx, bottom - 2); g.lineTo(fx - 6, bottom - 12); g.lineTo(fx + 6, bottom - 12); g.fill(); }
     g.textAlign = "left"; g.fillStyle = css("--muted");
     g.fillText("— target   - - horizon   ··· Moon", L + 6, top + 12);
@@ -321,7 +325,7 @@ const App = (() => {
         <div><b>${e.score.toFixed(1)}</b><span>score</span></div>
         <div><b>${e.minAlt.toFixed(0)}°</b><span>lowest altitude</span></div>
         <div><b>${e.moonUp ? e.moonSep.toFixed(0) + "°" : "down"}</b><span>Moon separation</span></div>
-        <div><b>${e.flip.status === "in_baseline" ? hm(e.flip.flip) : "none"}</b><span>meridian flip</span></div>
+        <div><b>${e.flip.status === "none" ? "none" : `${hm(e.flip.flip)}–${hm(e.flip.flipLatest + S.cfg.mount.flip_duration_min / 1440)}`}</b><span>meridian flip${e.flip.status === "in_transit" ? " (mid-transit)" : ""}</span></div>
       </div>
       ${e.warnings.length ? `<ul class="warns">${e.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
       ${predTable(e)}
@@ -391,7 +395,8 @@ const App = (() => {
     ["Site", [["site.name", "Name", "text"], ["site.latitude", "Latitude (° N)", "number", 0.0001], ["site.longitude", "Longitude (° E, west negative)", "number", 0.0001], ["site.elevation_m", "Elevation (m)", "number", 1], ["site.timezone", "Time zone", "text"]]],
     ["Horizon", [["horizon.min_altitude_deg", "Minimum altitude, all directions (°)", "number", 1], ["horizon.mask", "Obstructions: one “azimuth altitude” pair per line (optional)", "mask"]]],
     ["Night & transit", [["night.sun_max_altitude_deg", "Dark when Sun below (°)", "select", [-12, -15, -18]], ["transit.baseline_ideal_min", "Ideal baseline each side (min)", "number", 5], ["transit.baseline_min_min", "Minimum baseline each side (min)", "number", 5], ["moon.min_separation_deg", "Minimum Moon separation (°)", "number", 1]]],
-    ["Mount (meridian flip)", [["mount.flip_minutes_after_meridian_min", "Flip from (min after meridian)", "number", 1], ["mount.flip_minutes_after_meridian_max", "Must flip by (min after meridian)", "number", 1], ["mount.flip_duration_min", "Flip + recentre takes (min)", "number", 1], ["transit.flip_guard_min", "Keep flip this far from transit (min)", "number", 1]]],
+    ["Mount (meridian flip)", [["mount.flip_minutes_after_meridian_min", "Flip from (min after meridian)", "number", 1], ["mount.flip_minutes_after_meridian_max", "Must flip by (min after meridian)", "number", 1], ["mount.flip_duration_min", "Flip + recentre takes (min)", "number", 1], ["transit.flip_guard_min", "Keep flip this far from transit (min)", "number", 1],
+      ["mount.allow_flip_in_transit", "Allow flip during the flat bottom of a transit", "bool"], ["mount.flip_bottom_margin_min", "…keep this much flat bottom each side (min)", "number", 1], ["mount.flip_in_transit_penalty", "…score multiplier for those", "number", 0.05]]],
     ["Photometry (calibrate after first transit)", [["photometry.aperture_cm", "Aperture (cm)", "number", 0.1], ["photometry.ref_vmag", "Reference V mag", "number", 0.1], ["photometry.ref_ppt_per_min", "Noise at reference mag (ppt/min)", "number", 0.1], ["photometry.noise_floor_ppt_per_min", "Systematics floor (ppt/min)", "number", 0.1], ["photometry.min_transit_snr", "Minimum transit SNR", "number", 1], ["photometry.vmag_bright_limit", "Brightest host V", "number", 0.1], ["photometry.vmag_faint_limit", "Faintest host V", "number", 0.1]]],
     ["Project targets", [["projects.ephemeris_order", "Ephemeris to use", "order"], ["projects.exoclock_weight.alert", "Weight: ExoClock Alert", "number", 0.1], ["projects.exoclock_weight.high", "Weight: ExoClock High", "number", 0.1], ["projects.exoclock_weight.medium", "Weight: ExoClock Medium", "number", 0.1], ["projects.exoclock_weight.low", "Weight: ExoClock Low", "number", 0.1], ["projects.exoclock_weight.ttv", "Weight: ExoClock TTVs", "number", 0.1], ["projects.epw_weight", "Weight: Exoplanet Watch only", "number", 0.1], ["projects.none_weight", "Weight: neither list", "number", 0.1]]],
     ["NINA & catalogue", [["app.ninaHost", "NINA host", "text"], ["app.ninaPort", "NINA Advanced API port", "number", 1], ["app.seqIndex", "Sequence target container index", "number", 1], ["app.mirrorURL", "Catalogue mirror URL", "text"], ["app.epwMirrorURL", "Exoplanet Watch mirror URL", "text"]]],
@@ -406,6 +411,7 @@ const App = (() => {
       const v = getPath(r, path), id = "f_" + path.replace(/\./g, "_");
       if (type === "mask") return `<label class="wide">${label}<textarea id="${id}" placeholder="e.g.\n90 45\n180 30">${(v || []).map((p) => p.join(" ")).join("\n")}</textarea></label>`;
       if (type === "order") return `<label>${label}<select id="${id}">${ORDERS.map(([k, t]) => `<option value="${k}" ${k === (v || []).join(",") ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
+      if (type === "bool") return `<label>${label}<select id="${id}"><option value="1" ${v ? "selected" : ""}>Yes</option><option value="0" ${!v ? "selected" : ""}>No</option></select></label>`;
       if (type === "select") return `<label>${label}<select id="${id}">${extra.map((o) => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select></label>`;
       return `<label>${label}<input id="${id}" type="${type}" ${extra ? `step="${extra}"` : ""} value="${esc(v ?? "")}"></label>`;
     }).join("")}</fieldset>`).join("");
@@ -416,6 +422,7 @@ const App = (() => {
       const el = $("f_" + path.replace(/\./g, "_")); let v = el.value.trim();
       if (type === "number" || type === "select") { v = v === "" ? null : Number(v); if (v != null && !Number.isFinite(v)) bad = label; }
       if (type === "order") v = v.split(",");
+      if (type === "bool") v = v === "1";
       if (type === "mask") { v = v.split(/\n|;/).map((l) => l.trim()).filter(Boolean).map((l) => l.split(/[\s,:]+/).map(Number)); if (v.some((p) => p.length !== 2 || p.some((x) => !Number.isFinite(x)))) bad = label; }
       setPath(r, path, v);
     }

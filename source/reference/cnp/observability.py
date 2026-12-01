@@ -130,13 +130,10 @@ def plan_meridian_flip(track: TargetTrack, night: NightGrid, win_start: int, win
     if win_end_t <= latest:
         return FlipPlan("none", t_mer, note="mount can track past meridian to end of window")
     dur = m["flip_duration_min"] * u.min
-    # Candidate flip start times within [earliest, latest] that avoid the protected interval.
-    step = (night.times[1] - night.times[0])
-    t = earliest
-    while t <= latest:
-        if (t + dur) <= protect_start or t >= protect_end:
-            return FlipPlan("in_baseline", t_mer, t,
-                            note=f"flip at {t.to_datetime().strftime('%H:%M')} UTC, outside transit")
-        t = t + step
+    # NINA flips at the first exposure boundary after `earliest` and no later than `latest`; the moment
+    # can't be chosen, so the whole span it might use (plus the flip itself) must avoid the transit.
+    if latest + dur <= protect_start or earliest >= protect_end:
+        return FlipPlan("in_baseline", t_mer, earliest,
+                        note=f"flip from {earliest.to_datetime().strftime('%H:%M')} UTC, outside transit")
     return FlipPlan("conflict", t_mer, None,
                     note="meridian flip would fall inside the transit")

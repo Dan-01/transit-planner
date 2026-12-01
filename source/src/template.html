@@ -75,6 +75,7 @@ tbody tr.sel{background:var(--panel2);outline:2px solid var(--accent);outline-of
 .tag{display:inline-block;padding:1px 7px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--muted)}
 .tag.plan{border-color:var(--good);color:var(--good)}
 .tag.flip{border-color:var(--warn);color:var(--warn)}
+.tag.flip.mid{border-color:var(--orange);color:var(--orange);font-weight:700}
 .detail h3{margin:0;font-size:24px}
 .kv{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0}
 .kv div{background:var(--panel2);border-radius:8px;padding:8px;text-align:center;font-variant-numeric:tabular-nums}
@@ -272,7 +273,7 @@ details summary{cursor:pointer;color:var(--muted)}
         <li><b>Wanted by</b> – ExoClock priority, <b>Sched</b> = this exact transit is in your imported ExoClock schedule, and <b>EPW n</b> = the planet is in Exoplanet Watch's results with n observations so far.</li>
         <li><b>ExoClock's schedule tonight</b> – every transit from the imported scheduler CSV, with our predicted mid-time, the difference, and either “in plan / observable” or the reason it's left out (e.g. a meridian flip inside the transit, and how far past the meridian your mount would need to track instead).</li>
         <li><b>Ephemeris</b> – once lists are loaded, predictions use ExoClock's ephemeris, then Exoplanet Watch's, then the NASA Archive's. The detail panel shows every source's prediction and flags disagreements.</li>
-        <li><b>Flip</b> – ▲ means the meridian flip fits in a baseline; transits that would need a flip mid-transit are left out.</li>
+        <li><b>Flip</b> – ▲ the meridian flip falls in a baseline. <b>▲ mid</b> it falls in the flat bottom of the transit (between 2nd and 3rd contact, with your margin and the timing uncertainty allowed for). Each half then still has its own baseline and one contact, so the mid-time is recoverable if you <b>normalise the two halves separately before fitting</b>. Flips that could land in ingress/egress, in grazing transits, or where the impact parameter is unknown are left out. NINA chooses the exact flip moment, so the whole span from “flip from” to “must flip by” (plus the flip itself) must be safe.</li>
       </ul>
       <h3>NINA</h3>
       <p>Needs the <b>Advanced API</b> plugin with its API enabled (default port 1888). The hosted version may ask permission to reach devices on your local network; allow it. If that's blocked, open the downloaded single-file version instead. <i>Frame in NINA</i> needs the Framing Assistant opened once in the session.</p>
