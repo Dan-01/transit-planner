@@ -113,6 +113,45 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 20px}
 .tag.p-low,.tag.p-other{border-color:var(--muted);color:var(--muted)}
 .tag.p-ttv{border-color:var(--cyan);color:var(--cyan)}
 .tag.epw{border-color:var(--accent);color:var(--accent)}
+.wxprompt{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.wxprompt[hidden]{display:none}
+.session{position:fixed;inset:0;z-index:40;background:var(--bg);overflow:auto;padding:14px 22px}
+.session[hidden]{display:none}
+body.in-session{overflow:hidden}
+.sess-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:10px}
+.sess-clock{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums}
+#sessPick{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:44px;max-width:420px}
+.sess-head{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;margin-top:16px}
+.sess-label{text-transform:uppercase;letter-spacing:1px;color:var(--muted);font-size:15px}
+.sess-name{font-size:44px;margin:0}
+.sess-count{display:flex;gap:18px;align-items:baseline;flex-wrap:wrap;margin:10px 0 6px}
+.sess-what{font-size:26px}
+.sess-big{font-size:96px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;color:var(--accent)}
+.sess-at{font-size:22px;color:var(--muted)}
+.sess-progress{height:12px;background:var(--panel2);border-radius:6px;overflow:hidden;margin:8px 0 14px}
+.sess-progress>div{height:100%;background:var(--good)}
+.sess-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,1fr);gap:18px;margin-top:10px}
+@media (max-width:900px){.sess-grid{grid-template-columns:1fr}.sess-big{font-size:64px}.sess-name{font-size:32px}}
+.sess-steps{margin:0;padding-left:0;list-style:none;font-size:21px}
+.sess-steps li{padding:7px 10px;border-radius:8px;color:var(--muted)}
+.sess-steps li span{display:inline-block;min-width:68px;font-variant-numeric:tabular-nums}
+.sess-steps li.cur{background:var(--panel2);color:var(--text);font-weight:700;outline:2px solid var(--accent)}
+.sess-steps li.done{color:var(--good)}
+.sess-tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-content:start}
+.sess-tiles div{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;text-align:center}
+.sess-tiles b{display:block;font-size:38px}
+.sess-tiles span{color:var(--muted);font-size:15px}
+.sess-actions{margin:18px 0 10px}
+button.big{font-size:19px;min-height:54px;padding:10px 18px}
+button.big.on{border-color:var(--good);color:var(--good)}
+.sess-empty{font-size:30px;text-align:center;padding:60px 10px}
+.find-head h3{margin:12px 0 2px;font-size:22px}
+#findInput{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:42px}
+#findNights{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:42px}
+#findTable td:nth-child(1),#findTable th:nth-child(1),#findTable th:nth-child(4){text-align:left}
+.sess-tiles b .cl{font-size:inherit}
+#findTable tr.zero td{color:var(--muted)}
+#findTable tbody tr{cursor:pointer}
 .cl{font-weight:600}.cl.clear{color:var(--good)}.cl.mixed{color:var(--warn)}.cl.cloudy{color:var(--bad)}
 body:not(.wx-on) .wx{display:none}
 .wxline{margin:4px 0 6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -201,6 +240,7 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
     <button class="icon" id="btnNext" title="Next night (→)" aria-label="Next night">▶</button>
     <button id="btnToday" title="Jump to tonight (T)">Tonight</button>
   </div>
+  <button id="btnSession" title="Session view for the scope: countdowns, alerts, NINA buttons (S)">▶ Session</button>
   <button class="icon" id="btnNight" title="Red night mode (N)" aria-label="Red night mode" aria-pressed="false">🌙</button>
 </header>
 <nav aria-label="Sections">
@@ -222,7 +262,7 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
           <button id="btnWx" title="Refresh the cloud forecast (Open-Meteo: Met Office, ECMWF, DWD ICON, NOAA GFS)">☁ Clouds</button>
           <button id="btnExportJSON" title="Save the whole night's plan as JSON (for sequence generation)">Download plan (JSON)</button><button id="btnExportCSV" title="Save the ranked transits as a spreadsheet">CSV</button></h2>
         <div class="summary" id="nightSummary"></div>
-        <div class="hint wxline"><span id="wxStatus"></span> <a href="https://www.metcheck.com/" target="_blank" rel="noopener" class="wxlink" title="Cross-check by eye">Metcheck ↗</a></div>
+        <div class="hint wxline"><span class="wxprompt" hidden>☁ Cloud forecast is off. <button class="small primary" data-wx="on">Turn on</button> <button class="small" data-wx="no">Not now</button> <span class="muted">(sends your site, rounded to ~1 km, to Open-Meteo)</span></span><span id="wxStatus"></span> <a href="https://www.metcheck.com/" target="_blank" rel="noopener" class="wxlink" title="Cross-check by eye">Metcheck ↗</a></div>
         <canvas id="ganttCanvas" height="260"></canvas>
         <div class="legend" id="ganttLegend"><span><i class="lg-base"></i>baseline</span><span><i class="lg-tr"></i>transit</span><span><i class="lg-unc"></i>timing uncertainty</span><span><i class="lg-plan"></i>in suggested plan</span><span><i class="lg-flip">▲</i>meridian flip</span><span><i class="lg-moon"></i>Moon up</span><span><i class="lg-now"></i>now</span><span class="muted">· click a bar or row for details</span></div>
       </div>
@@ -256,11 +296,22 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
         <button id="btnWxWeek" title="Refresh the cloud forecast">☁ Clouds</button>
         <button class="primary" id="btnWeek">Plan</button></h2>
       <div class="hint">Each night starting from the date in the header; click a night to open its plan. ★ = most valuable night – with the cloud forecast on, ranked by <b>expected value</b> (each planned transit's score × the chance its window is clear).</div>
-      <div class="hint wxline"><span id="wxStatusWeek"></span> <a href="https://www.metcheck.com/" target="_blank" rel="noopener" class="wxlink" title="Cross-check by eye">Metcheck ↗</a></div>
+      <div class="hint wxline"><span class="wxprompt" hidden>☁ Cloud forecast is off. <button class="small primary" data-wx="on">Turn on</button> <button class="small" data-wx="no">Not now</button> <span class="muted">(sends your site, rounded to ~1 km, to Open-Meteo)</span></span><span id="wxStatusWeek"></span> <a href="https://www.metcheck.com/" target="_blank" rel="noopener" class="wxlink" title="Cross-check by eye">Metcheck ↗</a></div>
       <div class="progress" id="weekProg"><div></div></div>
       <div class="tablewrap"><table id="weekTable"><thead><tr><th>Night</th><th title="Hours with the Sun below your darkness limit">Dark hours</th><th title="Moon illumination at midnight">Moon</th><th title="Observable transits that pass your filters">Transits</th><th>Best target</th><th>Best score</th><th title="Start time and planet of each transit in the suggested plan">Suggested plan</th><th class="wx" title="Forecast cloud cover over the dark hours – mean of the models">Cloud</th><th title="Sum of the scores in the suggested plan. With the cloud forecast: expected value (scores × chance of clear sky), then 'of' the cloud-free value">Plan value</th><th></th></tr></thead><tbody><tr><td colspan="10" class="empty" style="text-align:center">Press <b>Plan</b> to compare the coming nights.</td></tr></tbody></table></div>
     </div>
-  </section>
+      <div class="card">
+      <h2>Find a planet</h2>
+      <form id="findForm" class="row" style="margin-top:0" autocomplete="off">
+        <input id="findInput" list="findList" placeholder="e.g. WASP-12 b, HAT-P-39, TOI-1518" aria-label="Planet name" style="min-width:280px">
+        <datalist id="findList"></datalist>
+        <select id="findNights" aria-label="Nights"><option value="30">next 30 nights</option><option value="60">next 60 nights</option><option value="120">next 120 nights</option></select>
+        <button class="primary" type="submit">Find transits</button>
+        <span class="hint">Every transit of one planet with the verdict for your rig – ignores the target filter. Press <kbd>/</kbd> to jump here.</span>
+      </form>
+      <div id="findResult"></div>
+    </div>
+</section>
 
   <section id="tab-catalog">
     <div class="card">
@@ -360,6 +411,10 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
         <li><b>Ephemeris</b> – once lists are loaded, predictions use ExoClock's ephemeris, then Exoplanet Watch's, then the NASA Archive's. The detail panel shows every source's prediction and flags disagreements.</li>
         <li><b>Flip</b> – ▲ the meridian flip falls in a baseline. <b>▲ mid</b> it falls in the flat bottom of the transit (between 2nd and 3rd contact, with your margin and the timing uncertainty allowed for). Each half then still has its own baseline and one contact, so the mid-time is recoverable if you <b>normalise the two halves separately before fitting</b>. Flips that could land in ingress/egress, in grazing transits, or where the impact parameter is unknown are left out. NINA chooses the exact flip moment, so the whole span from “flip from” to “must flip by” (plus the flip itself) must be safe.</li>
       </ul>
+      <h3>Session view (at the scope)</h3>
+      <p><b>▶ Session</b> (or <kbd>S</kbd>) opens a full-screen view for tonight: a big clock, the transit you're on (or the next one in the suggested plan), a large countdown to the next step – set up, start imaging, ingress, flip window, egress, stop – the target's altitude now and clouds for the next hour, the NINA buttons, and one-tap <i>Mark observed</i> / <i>Clouded out</i>. Turn on <b>Alerts</b> for a beep and a notification at each step (keep the page open). Pick another transit from the list to follow it instead. <kbd>Esc</kbd> closes.</p>
+      <h3>Find a planet</h3>
+      <p>On the Week ahead tab (or press <kbd>/</kbd>): type a planet name to list all its transits over the next 30–120 nights with the verdict for your rig, cloud where the forecast reaches, and your log status. Click a row to open that night.</p>
       <h3>Cloud forecast</h3>
       <p>Off by default. When you turn it on (Settings → Cloud forecast), the app asks <b>Open-Meteo</b> for hourly cloud cover from four models – the <b>Met Office</b> (2 km UK model for the first two days), <b>ECMWF</b>, <b>DWD ICON</b> and <b>NOAA GFS</b> – sending your site rounded to about 1 km. It shows their mean, flags windows where they disagree (±), greys cloudy hours on the timeline and chart, and ranks the Week ahead by expected value. Forecasts are refreshed hourly when you use the app; cloud forecasts beyond 3–4 days are rough. Metcheck is linked for a visual cross-check. (Astrospheric's data only covers North America, so it can't be used for the UK.)</p>
       <h3>Observation log</h3>
@@ -367,13 +422,21 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
       <h3>NINA</h3>
       <p>Needs the <b>Advanced API</b> plugin with its API enabled (default port 1888). The hosted version may ask permission to reach devices on your local network; allow it. If that's blocked, open the downloaded single-file version instead. <i>Frame in NINA</i> needs the Framing Assistant opened once in the session.</p>
       <h3>Keyboard</h3>
-      <p><kbd>←</kbd>/<kbd>→</kbd> previous/next night · <kbd>T</kbd> tonight · <kbd>↑</kbd>/<kbd>↓</kbd> move through transits · <kbd>F</kbd> frame the selected transit in NINA · <kbd>N</kbd> night mode · <kbd>1</kbd>–<kbd>6</kbd> switch tabs</p>
+      <p><kbd>←</kbd>/<kbd>→</kbd> previous/next night · <kbd>T</kbd> tonight · <kbd>↑</kbd>/<kbd>↓</kbd> move through transits · <kbd>F</kbd> frame the selected transit in NINA · <kbd>N</kbd> night mode · <kbd>S</kbd> session view · <kbd>/</kbd> find a planet · <kbd>1</kbd>–<kbd>6</kbd> switch tabs</p>
     </div>
   </section>
-  <footer>Transit Planner 2026.12.01+f82cd4b · data: NASA Exoplanet Archive, ExoClock, Exoplanet Watch · everything runs in your browser</footer>
+  <footer>Transit Planner 2026.12.01+fb0783e · data: NASA Exoplanet Archive, ExoClock, Exoplanet Watch · everything runs in your browser</footer>
 </main>
 <dialog id="dlgConfirm"><p id="confirmText"></p><div class="row" style="justify-content:flex-end"><button id="btnConfirmNo">Cancel</button><button class="primary" id="btnConfirmOk">Go</button></div></dialog>
 <dialog id="dlgPaste"><h3 style="margin-top:0">Paste the ExoClock planet table</h3><textarea id="pasteText" placeholder="Select the whole table on ExoClock's planet database page, copy, and paste here"></textarea><div class="row" style="justify-content:flex-end"><button id="btnPasteNo">Cancel</button><button class="primary" id="btnPasteOk">Import</button></div></dialog>
+<div id="session" class="session" hidden role="dialog" aria-label="Session view">
+  <div class="sess-top"><span id="sessClock" class="sess-clock"></span><span class="spacer"></span>
+    <select id="sessPick" aria-label="Transit to follow"></select>
+    <button id="sessAlerts" title="Sound + notification 10 min before imaging, at start, ingress, flip window, egress and end">🔕 Alerts off</button>
+    <button id="sessFull" title="Full screen">⛶</button>
+    <button id="sessClose" title="Close (Esc)">✕ Close</button></div>
+  <div id="sessBody"></div>
+</div>
 <div class="toast" id="toast" role="status" aria-live="polite" title="Click to dismiss"></div>
 <script>
 /* Transit Planner – core: self-contained astronomy + transit planning.
@@ -917,6 +980,33 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
     return { night, events, rejected, schedule: greedySchedule(events), reconcile: reconcile(planets, night, events, predReasons, cfg) };
   }
 
+  /** Every transit of one planet over `nNights` nights from `startDate`, with the planner's verdict for each
+      (an event object, or the reason it's left out). Ignores the project filter: the planet was asked for. */
+  function planetNights(planet, startDate, nNights, cfg) {
+    const out = [], lat = cfg.site.latitude;
+    if (90 - Math.abs(lat - planet.dec) < minHorizon(cfg)) return { neverHigh: true, nights: [] };
+    for (let k = 0; k < nNights; k++) {
+      const d = addDays(startDate, k), night = buildNight(d, cfg);
+      for (const pred of predictTransits(planet, night.jd[0], night.jd[night.n - 1])) {
+        let event = null, reason = null;
+        if (night.darkStart == null || pred.tc < night.darkStart || pred.tc > night.darkEnd) reason = "mid-transit in daylight or twilight";
+        else {
+          evaluate.lastDetail = null;
+          const r = evaluate(pred, night, cfg);
+          if (typeof r === "string") {
+            reason = r;
+            if (r === "meridian flip inside transit" && evaluate.lastDetail) {
+              const why = { edges: "meridian flip would land in ingress/egress", no_impact: "meridian flip inside transit (impact parameter unknown)", grazing: "meridian flip inside a grazing transit" }[evaluate.lastDetail.why];
+              if (why) reason = why;
+            }
+          } else event = r;
+        }
+        out.push({ date: d, night, pred, event, reason });
+      }
+    }
+    return { neverHigh: false, nights: out };
+  }
+
   /** Lightweight per-target track for charting (any planet, any night). */
   function chartTrack(planet, night, cfg) { return trackTarget(planet, night, cfg); }
 
@@ -1173,7 +1263,7 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
     scintPptPerMin, noisePptPerMin, transitSNR, timingValue, scoreEvent,
     WEATHER_MODELS, forecastURL, parseForecast, combineForecasts, cloudWindow, cloudClass, logKey,
     ingressMin, SOURCE_NAMES, normName, parseSchedule, mmagToPpt, reconcile, parseEPW, slimEPW, parseTable, normPriority, parseExoClock, applyProjects, altPrediction,
-    buildNight, indexOf, trackTarget, chartTrack, propagatedSigmaDays, predictTransits, planFlip, evaluate, greedySchedule, planNight, eventToJSON,
+    planetNights, buildNight, indexOf, trackTarget, chartTrack, propagatedSigmaDays, predictTransits, planFlip, evaluate, greedySchedule, planNight, eventToJSON,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = Core;
   else root.Core = Core;
@@ -1214,6 +1304,7 @@ const App = (() => {
     const d2 = Core.addDays(d, 1);
     return `${f(d, { weekday: "short", day: "2-digit" })}${d.slice(5, 7) !== d2.slice(5, 7) ? " " + f(d, { month: "short" }) : ""} → ${f(d2, { weekday: "short", day: "2-digit", month: "short" })}`;
   }
+  const nowMs = () => S.nowOverride ?? Date.now();
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
   const tz = () => S.cfg.site.timezone;
   const hm = (jd) => (jd == null ? "–" : Core.fmtLocal(jd, tz()));
@@ -1231,7 +1322,7 @@ const App = (() => {
   }
   function defaultDate() {
     // Before local noon, "tonight" still means the night that started yesterday evening.
-    const now = new Date(), today = Core.todayIn(tz());
+    const now = new Date(nowMs()), today = new Intl.DateTimeFormat("en-CA", { timeZone: tz(), year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
     const hour = +new Intl.DateTimeFormat("en-GB", { timeZone: tz(), hour: "2-digit", hourCycle: "h23" }).format(now);
     return hour < 12 ? Core.addDays(today, -1) : today;
   }
@@ -1408,7 +1499,16 @@ const App = (() => {
     const age = Math.round((Date.now() - S.forecast.fetched) / 60000);
     return `Clouds: ${S.comb.models.map((m) => m.label).join(", ")} via Open-Meteo · updated ${age < 60 ? age + " min" : Math.round(age / 60) + " h"} ago${S.forecast.failed && S.forecast.failed.length ? ` · unavailable: ${S.forecast.failed.join(", ")}` : ""}`;
   }
-  function setWxStatus(text) { for (const id of ["wxStatus", "wxStatusWeek"]) { const el = $(id); if (el) el.textContent = text || wxSummary(); } }
+  function setWxStatus(text) {
+    for (const id of ["wxStatus", "wxStatusWeek"]) { const el = $(id); if (el) el.textContent = text || wxSummary(); }
+    const off = !S.app.weather && !store.get("wxDismissed", false) && siteReady();
+    document.querySelectorAll(".wxprompt").forEach((el) => (el.hidden = !off));
+  }
+  function enableWeather() {
+    S.app.weather = true; store.set("app", S.app); setWxStatus("Loading the cloud forecast…");
+    if ($("tab-settings").classList.contains("active") && !S.dirty) renderSettings();
+    fetchWeather(true);
+  }
   /** Attach cloud summaries to a plan's events and night (needs S.comb). */
   function annotateClouds(P) {
     if (!P) return P;
@@ -1471,6 +1571,134 @@ const App = (() => {
       store.set("log", S.log); renderLog(); if (S.plan) renderNight();
       toast(`Log imported: ${added} new, ${updated} updated.`);
     } catch (e) { toast(`Log import: ${esc(e.message)}`, 7000); }
+  }
+
+  // ------------------------------------------------------------------ session view (at the scope)
+  const fmtDur = (ms) => { const s = Math.max(0, Math.round(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`; };
+  function sessPlan() {
+    const tonight = defaultDate();
+    if (S.plan && S.date === tonight) return S.plan;
+    const key = tonight + JSON.stringify(S.cfg) + S.planets.length;
+    if (!S.sessCache || S.sessCache.key !== key) S.sessCache = { key, plan: annotateClouds(Core.planNight(S.planets, tonight, S.cfg)) };
+    else annotateClouds(S.sessCache.plan);
+    return S.sessCache.plan;
+  }
+  function milestones(e) {
+    const m = [{ k: "setup", t: e.obsStart - 10 / 1440, label: "Set up (10 min before imaging)", alert: true },
+      { k: "start", t: e.obsStart, label: "Start imaging (baseline)", alert: true }, { k: "ingress", t: e.pred.ingress, label: "Ingress", alert: true },
+      { k: "mid", t: e.pred.tc, label: `Mid-transit${e.pred.fromSchedule ? "" : ` (±${e.pred.sigmaMin.toFixed(1)} min)`}` }];
+    if (e.flip.flip) m.push({ k: "flip", t: e.flip.flip, label: `Meridian flip window opens${e.flip.status === "in_transit" ? " (mid-transit)" : ""}`, alert: true },
+      { k: "flipend", t: e.flip.flipLatest + S.cfg.mount.flip_duration_min / 1440, label: "Flip should be done" });
+    m.push({ k: "egress", t: e.pred.egress, label: "Egress", alert: true }, { k: "end", t: e.obsEnd, label: "Stop imaging (baseline done)", alert: true });
+    return m.sort((a, b) => a.t - b.t);
+  }
+  function sessTarget(P, nowJd) {
+    if (S.sessPick && S.sessPick !== "auto") { const e = P.events.find((x) => Core.logKey(x.planet.name, x.pred.tc) === S.sessPick); if (e) return { e, why: "chosen" }; }
+    const list = P.schedule.length ? P.schedule : P.events;
+    const active = list.find((e) => nowJd >= e.obsStart - 15 / 1440 && nowJd <= e.obsEnd);
+    if (active) return { e: active, why: nowJd >= active.obsStart ? "now" : "next" };
+    const next = list.filter((e) => e.obsStart > nowJd).sort((a, b) => a.obsStart - b.obsStart)[0];
+    return next ? { e: next, why: "next" } : { e: null, why: "done" };
+  }
+  function openSession() {
+    if (!siteReady() || !S.planets.length) { toast("Set your site and load a catalogue first."); return; }
+    S.sessFired = S.sessFired || new Set(); $("session").hidden = false; document.body.classList.add("in-session");
+    renderSession(true); clearInterval(S.sessTimer); S.sessTimer = setInterval(() => renderSession(false), 1000);
+  }
+  function closeSession() { $("session").hidden = true; document.body.classList.remove("in-session"); clearInterval(S.sessTimer); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+  function beep() {
+    try { const a = (S.audio ||= new (window.AudioContext || window.webkitAudioContext)()); const o = a.createOscillator(), g = a.createGain();
+      o.frequency.value = 660; g.gain.value = 0.15; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.35); } catch { /* no audio */ }
+  }
+  function sessAlert(text) {
+    beep(); toast(`🔔 ${esc(text)}`, 10000);
+    try { if (window.Notification && Notification.permission === "granted") new Notification("Transit Planner", { body: text, silent: false }); } catch { /* ignore */ }
+  }
+  async function toggleAlerts() {
+    S.sessAlerts = !S.sessAlerts; store.set("sessAlerts", S.sessAlerts);
+    if (S.sessAlerts && window.Notification && Notification.permission === "default") { try { await Notification.requestPermission(); } catch { /* ignore */ } }
+    if (S.sessAlerts) beep();
+    renderSession(true);
+  }
+  function renderSession(full) {
+    if ($("session").hidden) return;
+    const now = nowMs(), nowJd = Core.jdFromMs(now), P = sessPlan();
+    $("sessClock").textContent = new Intl.DateTimeFormat("en-GB", { timeZone: tz(), hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(new Date(now));
+    $("sessAlerts").textContent = S.sessAlerts ? "🔔 Alerts on" : "🔕 Alerts off";
+    $("sessAlerts").setAttribute("aria-pressed", !!S.sessAlerts);
+    if (full || $("sessPick").options.length !== P.events.length + 1) {
+      $("sessPick").innerHTML = `<option value="auto">Auto – follow the suggested plan</option>` + [...P.events].sort((a, b) => a.obsStart - b.obsStart).map((e) => `<option value="${esc(Core.logKey(e.planet.name, e.pred.tc))}">${hm(e.obsStart)} ${esc(e.planet.name)} (score ${e.score.toFixed(0)})</option>`).join("");
+      $("sessPick").value = S.sessPick || "auto";
+    }
+    const { e, why } = sessTarget(P, nowJd);
+    // alerts for every planned transit, not just the one on screen
+    if (S.sessAlerts) for (const ev of P.schedule) for (const m of milestones(ev)) {
+      const key = Core.logKey(ev.planet.name, ev.pred.tc) + "|" + m.k, ms = Core.msFromJd(m.t);
+      if (m.alert && now >= ms && now - ms < 120e3 && !S.sessFired.has(key)) { S.sessFired.add(key); sessAlert(`${ev.planet.name}: ${m.label} – ${hm(m.t)}`); }
+    }
+    if (!e) {
+      $("sessBody").innerHTML = `<div class="sess-empty">${P.events.length ? "No more planned transits tonight." : "No observable transits tonight."}<br><span class="muted">${P.night.darkEnd ? `Dark until ${hm(P.night.darkEnd)}.` : ""} Pick any transit from the list above, or close and check the Week ahead.</span></div>`;
+      return;
+    }
+    const ms = milestones(e), next = ms.find((m) => m.t > nowJd), p = e.planet;
+    const pd = Core.precess(p.ra, p.dec, Core.ttFromUtc(nowJd)), aa = Core.altAz(pd.ra, pd.dec, Core.lstDeg(nowJd, S.cfg.site.longitude), S.cfg.site.latitude);
+    const compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(aa.az / 45) % 8];
+    const cloudNow = S.comb ? Core.cloudWindow(S.comb, nowJd, nowJd + 1 / 24) : null;
+    const inProgress = nowJd >= e.obsStart && nowJd <= e.obsEnd;
+    const head = why === "now" ? "Observing now" : why === "chosen" ? "Selected" : "Next";
+    const it = logFor(e) || {};
+    $("sessBody").innerHTML = `
+      <div class="sess-head"><span class="sess-label">${head}</span><h2 class="sess-name">${esc(p.name)}</h2>${badges(p, e)} ${logTag(e)}</div>
+      ${next ? `<div class="sess-count"><span class="sess-what">${esc(next.label)}</span><span class="sess-big">${fmtDur(Core.msFromJd(next.t) - now)}</span><span class="sess-at">at ${hm(next.t)}</span></div>`
+        : `<div class="sess-count"><span class="sess-what">Finished</span><span class="sess-big">✓</span><span class="sess-at">${it.status ? "" : "Mark it in the log below"}</span></div>`}
+      ${inProgress ? `<div class="sess-progress"><div style="width:${Math.min(100, (100 * (nowJd - e.obsStart)) / (e.obsEnd - e.obsStart)).toFixed(1)}%"></div></div>` : ""}
+      <div class="sess-grid">
+        <ol class="sess-steps">${ms.map((m) => `<li class="${m.t <= nowJd ? "done" : m === next ? "cur" : ""}"><span>${hm(m.t)}</span> ${esc(m.label)}${m.t <= nowJd ? " ✓" : ""}</li>`).join("")}</ol>
+        <div class="sess-tiles">
+          <div><b>${aa.alt.toFixed(0)}°</b><span>altitude now (${compass})</span></div>
+          <div><b>${e.minAlt.toFixed(0)}°</b><span>lowest in window</span></div>
+          <div><b>${cloudNow ? `<span class="cl ${Core.cloudClass(cloudNow.mean)}">${Math.round(cloudNow.mean)}%</span>` : "–"}</b><span>cloud next hour</span></div>
+          <div><b>${e.moonUp ? e.moonSep.toFixed(0) + "°" : "down"}</b><span>Moon</span></div>
+        </div>
+      </div>
+      <div class="row sess-actions">
+        <button class="primary big" data-sa="frame">Frame in NINA</button><button class="big" data-sa="slew">Slew &amp; centre</button><button class="big" data-sa="target">Set sequence target</button>
+        <button class="big ${it.status === "observed" || it.status === "submitted" ? "on" : ""}" data-sa="observed">${it.status === "observed" || it.status === "submitted" ? "✓ Observed" : "Mark observed"}</button>
+        <button class="big" data-sa="failed">Clouded out</button>
+      </div>
+      <div class="hint">${hm(e.obsStart)}–${hm(e.obsEnd)} · ingress ${hm(e.pred.ingress)} · egress ${hm(e.pred.egress)} · ${p.ra.toFixed(4)}°, ${p.dec >= 0 ? "+" : ""}${p.dec.toFixed(4)}° (J2000) · keys: <kbd>Esc</kbd> close, <kbd>F</kbd> frame</div>`;
+    $("sessBody").querySelectorAll("button[data-sa]").forEach((b) => (b.onclick = () => {
+      const a = b.dataset.sa;
+      if (a === "frame") ninaFrame(e, false); else if (a === "slew") ninaFrame(e, true); else if (a === "target") ninaSetTarget(e);
+      else if (a === "observed") { logSet(e, { status: "observed" }); toast(`${esc(p.name)} logged as observed.`); renderSession(true); if (S.plan) renderNight(); }
+      else if (a === "failed") { logSet(e, { status: "failed" }); toast(`${esc(p.name)} logged as clouded out.`); renderSession(true); if (S.plan) renderNight(); }
+    }));
+    S.sessCurrent = e;
+  }
+
+  // ------------------------------------------------------------------ planet search
+  function searchPlanet() {
+    const q = $("findInput").value.trim();
+    if (!q) return;
+    if (!siteReady() || !S.planets.length) { toast("Set your site and load a catalogue first."); return; }
+    const k = Core.normName(q);
+    const p = S.planets.find((x) => Core.normName(x.name) === k) || S.planets.find((x) => Core.normName(x.name).startsWith(k)) || S.planets.find((x) => Core.normName(x.host) === k);
+    const box = $("findResult");
+    if (!p) { box.innerHTML = `<div class="empty">No planet called “${esc(q)}” in the catalogue.</div>`; return; }
+    const nN = +$("findNights").value, start = defaultDate();
+    const r = Core.planetNights(p, start, nN, S.cfg);
+    for (const x of r.nights) if (x.event) x.event.cloud = S.comb ? Core.cloudWindow(S.comb, x.event.obsStart, x.event.obsEnd) : null;
+    const okN = r.nights.filter((x) => x.event).length;
+    S.findRows = r.nights;
+    box.innerHTML = `<div class="find-head"><h3>${esc(p.name)} ${badges(p)}</h3>
+        <div class="muted">P = ${p.period ? p.period.toFixed(5) + " d" : "–"} · duration ${(p.durationH * 60).toFixed(0)} min · depth ${p.depthPpt ? p.depthPpt.toFixed(1) : "–"} ppt · V ${p.vmag != null ? p.vmag.toFixed(1) : "–"} · ephemeris: ${Core.SOURCE_NAMES[p.ephemSource || "nasa"] || p.ephemSource}${!p.wanted && listsLoaded() ? ' · <span class="warn">not on the projects\' lists</span>' : ""}</div></div>
+      ${r.neverHigh ? `<div class="empty">Never rises above your minimum altitude of ${S.cfg.horizon.min_altitude_deg}° from here.</div>` :
+      `<p><b>${okN}</b> of ${r.nights.length} transits in the next ${nN} nights are observable with your rig.</p>
+      <div class="tablewrap"><table id="findTable"><thead><tr><th>Night</th><th>Mid-transit</th><th>Ingress–Egress</th><th>Verdict</th><th class="wx">Cloud</th><th>Log</th><th></th></tr></thead><tbody>
+      ${r.nights.map((x, i) => `<tr data-f="${i}" class="${x.event ? "" : "zero"}"><td>${esc(nightLabel(x.date))}</td><td>${hm(x.pred.tc)}${x.pred.fromSchedule ? "" : ` <small class="muted">±${x.pred.sigmaMin.toFixed(1)}</small>`}</td><td>${hm(x.pred.ingress)}–${hm(x.pred.egress)}</td>
+        <td style="text-align:left;white-space:normal">${x.event ? `<span class="good">✓ observable</span> · score ${x.event.score.toFixed(1)}${x.event.flip.status === "in_transit" ? ' · <span class="warn">flip mid-transit</span>' : ""}` : `<span class="muted">✗ ${esc(x.reason)}</span>`}</td>
+        <td class="wx">${x.event ? cloudCell(x.event.cloud) : ""}</td><td>${x.event ? logTag(x.event) : ""}</td><td class="open">${x.event ? "Open ›" : ""}</td></tr>`).join("")}
+      </tbody></table></div>`}`;
   }
 
   function renderSetup() {
@@ -1596,7 +1824,7 @@ const App = (() => {
   }
   /** Vertical "now" marker, so the plan can be read at a glance at the scope. */
   function nowLine(g, x, j0, j1, top, bottom, label) {
-    const now = Core.jdFromMs(Date.now()); if (now < j0 || now > j1) return;
+    const now = Core.jdFromMs(nowMs()); if (now < j0 || now > j1) return;
     const xx = x(now); g.strokeStyle = css("--text"); g.lineWidth = 2; g.beginPath(); g.moveTo(xx, top); g.lineTo(xx, bottom); g.stroke(); g.lineWidth = 1;
     if (label) { g.fillStyle = css("--text"); g.font = "600 12px Segoe UI, system-ui, sans-serif"; g.textAlign = "left"; g.fillText("now", xx + 4, bottom - 4); }
   }
@@ -1895,6 +2123,23 @@ const App = (() => {
   function setNightMode(on) { document.documentElement.classList.toggle("night", on); store.set("night", on); $("btnNight").setAttribute("aria-pressed", on); if (S.plan) { drawGantt(); if (S.sel) drawAltChart(S.sel); } }
 
   function init() {
+    S.sessAlerts = store.get("sessAlerts", false);
+    $("btnSession").onclick = openSession; $("sessClose").onclick = closeSession; $("sessAlerts").onclick = toggleAlerts;
+    $("sessFull").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("session").requestFullscreen?.()).catch?.(() => {});
+    $("sessPick").onchange = () => { S.sessPick = $("sessPick").value; renderSession(false); };
+    document.querySelectorAll(".wxprompt button[data-wx]").forEach((b) => (b.onclick = () => (b.dataset.wx === "on" ? enableWeather() : (store.set("wxDismissed", true), setWxStatus()))));
+    $("findForm").onsubmit = (ev) => { ev.preventDefault(); searchPlanet(); };
+    $("findNights").onchange = () => $("findInput").value.trim() && searchPlanet();
+    $("findInput").addEventListener("focus", () => { if ($("findList").options.length !== S.planets.length) $("findList").innerHTML = S.planets.map((p) => `<option value="${esc(p.name)}">`).join(""); });
+    $("findResult").onclick = (ev) => {
+      const tr = ev.target.closest("tr[data-f]"); if (!tr) return;
+      const x = S.findRows[+tr.dataset.f]; if (!x || !x.event) { toast(x ? esc(x.reason) : ""); return; }
+      const key = Core.logKey(x.event.planet.name, x.event.pred.tc);
+      if (S.cfg.projects.show !== "all" && !x.event.planet.wanted && listsLoaded()) { $("showFilter").value = "all"; $("showFilter").dispatchEvent(new Event("change")); }
+      setDate(x.date); showTab("tonight");
+      const e = S.plan.events.find((y) => Core.logKey(y.planet.name, y.pred.tc) === key);
+      if (e) select(e); else toast("That transit isn't in the night's list with the current filter.", 6000);
+    };
     rebuildComb();
     $("btnWx").onclick = $("btnWxWeek").onclick = () => (S.app.weather ? fetchWeather(true) : (showTab("settings"), toast("Turn on <b>Use cloud forecast</b> under <b>Cloud forecast</b>, then Save.", 6000)));
     $("btnLogJSON").onclick = () => download("transit-planner-log.json", JSON.stringify({ app: "transit-planner", exported: new Date().toISOString(), log: S.log }, null, 2), "application/json");
@@ -1983,6 +2228,7 @@ const App = (() => {
       }, () => toast("Location not available – enter it in Settings.")) : toast("Location not available – enter it in Settings.");
     };
     document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !$("session").hidden) { closeSession(); return; }
       if (/INPUT|TEXTAREA|SELECT/.test(ev.target.tagName) || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.key === "ArrowLeft") $("btnPrev").click();
       else if (ev.key === "ArrowRight") $("btnNext").click();
@@ -1990,6 +2236,9 @@ const App = (() => {
         ev.preventDefault(); const i = S.plan.events.indexOf(S.sel), j = Math.max(0, Math.min(S.plan.events.length - 1, i + (ev.key === "ArrowDown" ? 1 : -1))); select(S.plan.events[j]);
       } else if (ev.key === "n" || ev.key === "N") $("btnNight").click();
       else if (ev.key === "t" || ev.key === "T") $("btnToday").click();
+      else if (ev.key === "s" || ev.key === "S") ($("session").hidden ? openSession() : closeSession());
+      else if (ev.key === "/") { ev.preventDefault(); showTab("week"); $("findInput").focus(); }
+      else if ((ev.key === "f" || ev.key === "F") && !$("session").hidden && S.sessCurrent) ninaFrame(S.sessCurrent, false);
       else if ((ev.key === "f" || ev.key === "F") && S.sel && $("btnFrame") && $("tab-tonight").classList.contains("active")) $("btnFrame").click();
       else if (/^[1-6]$/.test(ev.key) && !document.querySelector("dialog[open]")) showTab(TABS[+ev.key - 1]);
     });

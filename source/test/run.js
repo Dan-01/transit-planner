@@ -196,4 +196,17 @@ ok(q.planets[0] && q.planets[0].name === 'WASP-1, b', 'quoted CSV fields');
   ok(C.logKey('WASP-12 b', tc) === C.logKey('WASP-12b', tc + 2 / 1440) && C.logKey('WASP-12 b', tc) !== C.logKey('WASP-12 b', tc + 1.09), 'log key: same transit across name styles and small time shifts, different transits differ');
 }
 
+// ---------------------------------------------------------------- planet search
+{
+  const p = cat.planets.find((x) => x.name === 'SYN-662 b');
+  const r = C.planetNights(p, '2026-12-05', 30, cfg);
+  const first = r.nights.find((x) => x.date === '2026-12-05');
+  const ev = C.planNight([p], '2026-12-05', C.mergeConfig(cfg, { projects: { show: 'all' } })).events[0];
+  ok(first && first.event && ev && Math.abs(first.event.pred.tc - ev.pred.tc) < 1e-9 && first.event.score === ev.score, 'planet search agrees with the night plan');
+  ok(r.nights.length >= 6 && r.nights.every((x) => (x.event ? !x.reason : !!x.reason)), `every transit has a verdict (${r.nights.length} in 30 nights)`);
+  ok(new Set(r.nights.map((x) => Math.round(x.pred.tc * 1440))).size === r.nights.length, 'no transit listed twice');
+  const south = { ...p, name: 'SOUTH b', dec: -40 };
+  ok(C.planetNights(south, '2026-12-05', 10, cfg).neverHigh === true, 'never-high planet reported');
+}
+
 process.exit(fail ? 1 : 0);

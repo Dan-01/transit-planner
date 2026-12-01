@@ -113,6 +113,45 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 20px}
 .tag.p-low,.tag.p-other{border-color:var(--muted);color:var(--muted)}
 .tag.p-ttv{border-color:var(--cyan);color:var(--cyan)}
 .tag.epw{border-color:var(--accent);color:var(--accent)}
+.wxprompt{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.wxprompt[hidden]{display:none}
+.session{position:fixed;inset:0;z-index:40;background:var(--bg);overflow:auto;padding:14px 22px}
+.session[hidden]{display:none}
+body.in-session{overflow:hidden}
+.sess-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:10px}
+.sess-clock{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums}
+#sessPick{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:44px;max-width:420px}
+.sess-head{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;margin-top:16px}
+.sess-label{text-transform:uppercase;letter-spacing:1px;color:var(--muted);font-size:15px}
+.sess-name{font-size:44px;margin:0}
+.sess-count{display:flex;gap:18px;align-items:baseline;flex-wrap:wrap;margin:10px 0 6px}
+.sess-what{font-size:26px}
+.sess-big{font-size:96px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;color:var(--accent)}
+.sess-at{font-size:22px;color:var(--muted)}
+.sess-progress{height:12px;background:var(--panel2);border-radius:6px;overflow:hidden;margin:8px 0 14px}
+.sess-progress>div{height:100%;background:var(--good)}
+.sess-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,1fr);gap:18px;margin-top:10px}
+@media (max-width:900px){.sess-grid{grid-template-columns:1fr}.sess-big{font-size:64px}.sess-name{font-size:32px}}
+.sess-steps{margin:0;padding-left:0;list-style:none;font-size:21px}
+.sess-steps li{padding:7px 10px;border-radius:8px;color:var(--muted)}
+.sess-steps li span{display:inline-block;min-width:68px;font-variant-numeric:tabular-nums}
+.sess-steps li.cur{background:var(--panel2);color:var(--text);font-weight:700;outline:2px solid var(--accent)}
+.sess-steps li.done{color:var(--good)}
+.sess-tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-content:start}
+.sess-tiles div{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;text-align:center}
+.sess-tiles b{display:block;font-size:38px}
+.sess-tiles span{color:var(--muted);font-size:15px}
+.sess-actions{margin:18px 0 10px}
+button.big{font-size:19px;min-height:54px;padding:10px 18px}
+button.big.on{border-color:var(--good);color:var(--good)}
+.sess-empty{font-size:30px;text-align:center;padding:60px 10px}
+.find-head h3{margin:12px 0 2px;font-size:22px}
+#findInput{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:42px}
+#findNights{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:42px}
+#findTable td:nth-child(1),#findTable th:nth-child(1),#findTable th:nth-child(4){text-align:left}
+.sess-tiles b .cl{font-size:inherit}
+#findTable tr.zero td{color:var(--muted)}
+#findTable tbody tr{cursor:pointer}
 .cl{font-weight:600}.cl.clear{color:var(--good)}.cl.mixed{color:var(--warn)}.cl.cloudy{color:var(--bad)}
 body:not(.wx-on) .wx{display:none}
 .wxline{margin:4px 0 6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -201,6 +240,7 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
     <button class="icon" id="btnNext" title="Next night (→)" aria-label="Next night">▶</button>
     <button id="btnToday" title="Jump to tonight (T)">Tonight</button>
   </div>
+  <button id="btnSession" title="Session view for the scope: countdowns, alerts, NINA buttons (S)">▶ Session</button>
   <button class="icon" id="btnNight" title="Red night mode (N)" aria-label="Red night mode" aria-pressed="false">🌙</button>
 </header>
 <nav aria-label="Sections">
@@ -222,7 +262,7 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
           <button id="btnWx" title="Refresh the cloud forecast (Open-Meteo: Met Office, ECMWF, DWD ICON, NOAA GFS)">☁ Clouds</button>
           <button id="btnExportJSON" title="Save the whole night's plan as JSON (for sequence generation)">Download plan (JSON)</button><button id="btnExportCSV" title="Save the ranked transits as a spreadsheet">CSV</button></h2>
         <div class="summary" id="nightSummary"></div>
-        <div class="hint wxline"><span id="wxStatus"></span> <a href="https://www.metcheck.com/" target="_blank" rel="noopener" class="wxlink" title="Cross-check by eye">Metcheck ↗</a></div>
+        <div class="hint wxline"><span class="wxprompt" hidden>☁ Cloud forecast is off. <button class="small primary" data-wx="on">Turn on</button> <button class="small" data-wx="no">Not now</button> <span class="muted">(sends your site, rounded to ~1 km, to Open-Meteo)</span></span><span id="wxStatus"></span> <a href="https://www.metcheck.com/" target="_blank" rel="noopener" class="wxlink" title="Cross-check by eye">Metcheck ↗</a></div>
         <canvas id="ganttCanvas" height="260"></canvas>
         <div class="legend" id="ganttLegend"><span><i class="lg-base"></i>baseline</span><span><i class="lg-tr"></i>transit</span><span><i class="lg-unc"></i>timing uncertainty</span><span><i class="lg-plan"></i>in suggested plan</span><span><i class="lg-flip">▲</i>meridian flip</span><span><i class="lg-moon"></i>Moon up</span><span><i class="lg-now"></i>now</span><span class="muted">· click a bar or row for details</span></div>
       </div>
@@ -256,11 +296,22 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
         <button id="btnWxWeek" title="Refresh the cloud forecast">☁ Clouds</button>
         <button class="primary" id="btnWeek">Plan</button></h2>
       <div class="hint">Each night starting from the date in the header; click a night to open its plan. ★ = most valuable night – with the cloud forecast on, ranked by <b>expected value</b> (each planned transit's score × the chance its window is clear).</div>
-      <div class="hint wxline"><span id="wxStatusWeek"></span> <a href="https://www.metcheck.com/" target="_blank" rel="noopener" class="wxlink" title="Cross-check by eye">Metcheck ↗</a></div>
+      <div class="hint wxline"><span class="wxprompt" hidden>☁ Cloud forecast is off. <button class="small primary" data-wx="on">Turn on</button> <button class="small" data-wx="no">Not now</button> <span class="muted">(sends your site, rounded to ~1 km, to Open-Meteo)</span></span><span id="wxStatusWeek"></span> <a href="https://www.metcheck.com/" target="_blank" rel="noopener" class="wxlink" title="Cross-check by eye">Metcheck ↗</a></div>
       <div class="progress" id="weekProg"><div></div></div>
       <div class="tablewrap"><table id="weekTable"><thead><tr><th>Night</th><th title="Hours with the Sun below your darkness limit">Dark hours</th><th title="Moon illumination at midnight">Moon</th><th title="Observable transits that pass your filters">Transits</th><th>Best target</th><th>Best score</th><th title="Start time and planet of each transit in the suggested plan">Suggested plan</th><th class="wx" title="Forecast cloud cover over the dark hours – mean of the models">Cloud</th><th title="Sum of the scores in the suggested plan. With the cloud forecast: expected value (scores × chance of clear sky), then 'of' the cloud-free value">Plan value</th><th></th></tr></thead><tbody><tr><td colspan="10" class="empty" style="text-align:center">Press <b>Plan</b> to compare the coming nights.</td></tr></tbody></table></div>
     </div>
-  </section>
+      <div class="card">
+      <h2>Find a planet</h2>
+      <form id="findForm" class="row" style="margin-top:0" autocomplete="off">
+        <input id="findInput" list="findList" placeholder="e.g. WASP-12 b, HAT-P-39, TOI-1518" aria-label="Planet name" style="min-width:280px">
+        <datalist id="findList"></datalist>
+        <select id="findNights" aria-label="Nights"><option value="30">next 30 nights</option><option value="60">next 60 nights</option><option value="120">next 120 nights</option></select>
+        <button class="primary" type="submit">Find transits</button>
+        <span class="hint">Every transit of one planet with the verdict for your rig – ignores the target filter. Press <kbd>/</kbd> to jump here.</span>
+      </form>
+      <div id="findResult"></div>
+    </div>
+</section>
 
   <section id="tab-catalog">
     <div class="card">
@@ -360,6 +411,10 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
         <li><b>Ephemeris</b> – once lists are loaded, predictions use ExoClock's ephemeris, then Exoplanet Watch's, then the NASA Archive's. The detail panel shows every source's prediction and flags disagreements.</li>
         <li><b>Flip</b> – ▲ the meridian flip falls in a baseline. <b>▲ mid</b> it falls in the flat bottom of the transit (between 2nd and 3rd contact, with your margin and the timing uncertainty allowed for). Each half then still has its own baseline and one contact, so the mid-time is recoverable if you <b>normalise the two halves separately before fitting</b>. Flips that could land in ingress/egress, in grazing transits, or where the impact parameter is unknown are left out. NINA chooses the exact flip moment, so the whole span from “flip from” to “must flip by” (plus the flip itself) must be safe.</li>
       </ul>
+      <h3>Session view (at the scope)</h3>
+      <p><b>▶ Session</b> (or <kbd>S</kbd>) opens a full-screen view for tonight: a big clock, the transit you're on (or the next one in the suggested plan), a large countdown to the next step – set up, start imaging, ingress, flip window, egress, stop – the target's altitude now and clouds for the next hour, the NINA buttons, and one-tap <i>Mark observed</i> / <i>Clouded out</i>. Turn on <b>Alerts</b> for a beep and a notification at each step (keep the page open). Pick another transit from the list to follow it instead. <kbd>Esc</kbd> closes.</p>
+      <h3>Find a planet</h3>
+      <p>On the Week ahead tab (or press <kbd>/</kbd>): type a planet name to list all its transits over the next 30–120 nights with the verdict for your rig, cloud where the forecast reaches, and your log status. Click a row to open that night.</p>
       <h3>Cloud forecast</h3>
       <p>Off by default. When you turn it on (Settings → Cloud forecast), the app asks <b>Open-Meteo</b> for hourly cloud cover from four models – the <b>Met Office</b> (2 km UK model for the first two days), <b>ECMWF</b>, <b>DWD ICON</b> and <b>NOAA GFS</b> – sending your site rounded to about 1 km. It shows their mean, flags windows where they disagree (±), greys cloudy hours on the timeline and chart, and ranks the Week ahead by expected value. Forecasts are refreshed hourly when you use the app; cloud forecasts beyond 3–4 days are rough. Metcheck is linked for a visual cross-check. (Astrospheric's data only covers North America, so it can't be used for the UK.)</p>
       <h3>Observation log</h3>
@@ -367,13 +422,21 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
       <h3>NINA</h3>
       <p>Needs the <b>Advanced API</b> plugin with its API enabled (default port 1888). The hosted version may ask permission to reach devices on your local network; allow it. If that's blocked, open the downloaded single-file version instead. <i>Frame in NINA</i> needs the Framing Assistant opened once in the session.</p>
       <h3>Keyboard</h3>
-      <p><kbd>←</kbd>/<kbd>→</kbd> previous/next night · <kbd>T</kbd> tonight · <kbd>↑</kbd>/<kbd>↓</kbd> move through transits · <kbd>F</kbd> frame the selected transit in NINA · <kbd>N</kbd> night mode · <kbd>1</kbd>–<kbd>6</kbd> switch tabs</p>
+      <p><kbd>←</kbd>/<kbd>→</kbd> previous/next night · <kbd>T</kbd> tonight · <kbd>↑</kbd>/<kbd>↓</kbd> move through transits · <kbd>F</kbd> frame the selected transit in NINA · <kbd>N</kbd> night mode · <kbd>S</kbd> session view · <kbd>/</kbd> find a planet · <kbd>1</kbd>–<kbd>6</kbd> switch tabs</p>
     </div>
   </section>
   <footer>Transit Planner __APP_VERSION__ · data: NASA Exoplanet Archive, ExoClock, Exoplanet Watch · everything runs in your browser</footer>
 </main>
 <dialog id="dlgConfirm"><p id="confirmText"></p><div class="row" style="justify-content:flex-end"><button id="btnConfirmNo">Cancel</button><button class="primary" id="btnConfirmOk">Go</button></div></dialog>
 <dialog id="dlgPaste"><h3 style="margin-top:0">Paste the ExoClock planet table</h3><textarea id="pasteText" placeholder="Select the whole table on ExoClock's planet database page, copy, and paste here"></textarea><div class="row" style="justify-content:flex-end"><button id="btnPasteNo">Cancel</button><button class="primary" id="btnPasteOk">Import</button></div></dialog>
+<div id="session" class="session" hidden role="dialog" aria-label="Session view">
+  <div class="sess-top"><span id="sessClock" class="sess-clock"></span><span class="spacer"></span>
+    <select id="sessPick" aria-label="Transit to follow"></select>
+    <button id="sessAlerts" title="Sound + notification 10 min before imaging, at start, ingress, flip window, egress and end">🔕 Alerts off</button>
+    <button id="sessFull" title="Full screen">⛶</button>
+    <button id="sessClose" title="Close (Esc)">✕ Close</button></div>
+  <div id="sessBody"></div>
+</div>
 <div class="toast" id="toast" role="status" aria-live="polite" title="Click to dismiss"></div>
 <script>
 /*__CORE__*/

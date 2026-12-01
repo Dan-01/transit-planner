@@ -19,6 +19,12 @@ A browser-based planner for **exoplanet transit-timing observations** (NASA Exop
   * Greys out cloudy hours on the timeline and altitude chart.
   * Ranks the Week ahead by *expected value*: each planned transit's score × the chance its window is clear.
   * Turning it on sends your site, rounded to about 1 km, to Open-Meteo. Metcheck is linked for checking by eye.
+* **Session view for the scope** (**▶ Session**, or press S): full screen, made for red night mode and remote desktop.
+  * A big clock, the transit you're on or the next one in the plan, and a large countdown to the next step: set up, start imaging, ingress, flip window, egress, stop.
+  * The target's altitude now and clouds for the next hour.
+  * N.I.N.A. buttons, and one-tap *Mark observed* / *Clouded out*.
+  * Optional **alerts** (a beep plus a browser notification) at each step.
+* **Find a planet** (Week ahead tab, or press /): every transit of one planet over the next 30–120 nights, with the verdict for your rig, cloud and log status.
 * **Observation log:** mark each transit *planned*, *observed*, *submitted* (AAVSO / ExoClock) or *failed*, with a note.
   * The plan shows each transit's status and warns when you've logged the same planet recently.
   * The **Log** tab totals your contributions and exports or imports the log as a backup.
@@ -37,7 +43,7 @@ A browser-based planner for **exoplanet transit-timing observations** (NASA Exop
   * Each transit is weighted by its ExoClock priority (Alert ×2, High ×1.5, Medium ×1, Low ×0.6).
   * Predictions use ExoClock's ephemeris first, then Exoplanet Watch's, then NASA's.
   * Every transit shows the other sources' predictions, so disagreements stand out.
-* Red night theme, keyboard shortcuts (← → nights, T tonight, ↑ ↓ transits, F frame in NINA, N night mode, 1–6 tabs), demo mode, works offline once installed.
+* Red night theme, keyboard shortcuts (← → nights, T tonight, ↑ ↓ transits, F frame in NINA, N night mode, S session view, / find a planet, 1–6 tabs), demo mode, works offline once installed.
 
 Everything runs locally in the browser.
 

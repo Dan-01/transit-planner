@@ -539,6 +539,33 @@
     return { night, events, rejected, schedule: greedySchedule(events), reconcile: reconcile(planets, night, events, predReasons, cfg) };
   }
 
+  /** Every transit of one planet over `nNights` nights from `startDate`, with the planner's verdict for each
+      (an event object, or the reason it's left out). Ignores the project filter: the planet was asked for. */
+  function planetNights(planet, startDate, nNights, cfg) {
+    const out = [], lat = cfg.site.latitude;
+    if (90 - Math.abs(lat - planet.dec) < minHorizon(cfg)) return { neverHigh: true, nights: [] };
+    for (let k = 0; k < nNights; k++) {
+      const d = addDays(startDate, k), night = buildNight(d, cfg);
+      for (const pred of predictTransits(planet, night.jd[0], night.jd[night.n - 1])) {
+        let event = null, reason = null;
+        if (night.darkStart == null || pred.tc < night.darkStart || pred.tc > night.darkEnd) reason = "mid-transit in daylight or twilight";
+        else {
+          evaluate.lastDetail = null;
+          const r = evaluate(pred, night, cfg);
+          if (typeof r === "string") {
+            reason = r;
+            if (r === "meridian flip inside transit" && evaluate.lastDetail) {
+              const why = { edges: "meridian flip would land in ingress/egress", no_impact: "meridian flip inside transit (impact parameter unknown)", grazing: "meridian flip inside a grazing transit" }[evaluate.lastDetail.why];
+              if (why) reason = why;
+            }
+          } else event = r;
+        }
+        out.push({ date: d, night, pred, event, reason });
+      }
+    }
+    return { neverHigh: false, nights: out };
+  }
+
   /** Lightweight per-target track for charting (any planet, any night). */
   function chartTrack(planet, night, cfg) { return trackTarget(planet, night, cfg); }
 
@@ -795,7 +822,7 @@
     scintPptPerMin, noisePptPerMin, transitSNR, timingValue, scoreEvent,
     WEATHER_MODELS, forecastURL, parseForecast, combineForecasts, cloudWindow, cloudClass, logKey,
     ingressMin, SOURCE_NAMES, normName, parseSchedule, mmagToPpt, reconcile, parseEPW, slimEPW, parseTable, normPriority, parseExoClock, applyProjects, altPrediction,
-    buildNight, indexOf, trackTarget, chartTrack, propagatedSigmaDays, predictTransits, planFlip, evaluate, greedySchedule, planNight, eventToJSON,
+    planetNights, buildNight, indexOf, trackTarget, chartTrack, propagatedSigmaDays, predictTransits, planFlip, evaluate, greedySchedule, planNight, eventToJSON,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = Core;
   else root.Core = Core;
