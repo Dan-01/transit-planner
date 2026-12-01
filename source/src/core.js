@@ -9,6 +9,7 @@
   const AU_LIGHT_SEC = 499.00478384;    // light time for 1 AU
   const MS_PER_DAY = 86400000, JD_UNIX = 2440587.5;
   const MAX_SIGMA_PAD_MIN = 90;
+  const SOURCE_NAMES = { exoclock: "ExoClock", epw: "Exoplanet Watch", nasa: "NASA Archive" };
 
   const sin = (d) => Math.sin(d * D2R), cos = (d) => Math.cos(d * D2R);
   const norm360 = (d) => ((d % 360) + 360) % 360;
@@ -176,6 +177,14 @@
     mount: { flip_minutes_after_meridian_min: 5, flip_minutes_after_meridian_max: 15, flip_duration_min: 5 },
     moon: { min_separation_deg: 30 },
     photometry: { aperture_cm: 15, ref_vmag: 11.0, ref_ppt_per_min: 2.0, noise_floor_ppt_per_min: 0.8, min_transit_snr: 15, vmag_bright_limit: 7.0, vmag_faint_limit: 14.0 },
+    // Which transits the projects want. Only applies once a project list has been loaded.
+    projects: {
+      show: "wanted",                     // "wanted" = ExoClock targets or Exoplanet Watch targets · "exoclock" · "all"
+      ephemeris_order: ["exoclock", "epw", "nasa"],
+      exoclock_weight: { alert: 2.0, high: 1.5, medium: 1.0, low: 0.6, ttv: 1.2, other: 0.8 },
+      epw_weight: 1.0,                    // in Exoplanet Watch's results but not an ExoClock target
+      none_weight: 0.5,                   // in neither list (only shown when show = "all")
+    },
   };
   function mergeConfig(base, over) {
     const out = JSON.parse(JSON.stringify(base));
@@ -399,8 +408,17 @@
     if (pred.sigmaMin > MAX_SIGMA_PAD_MIN) warnings.push(`very stale ephemeris (±${pred.sigmaMin.toFixed(0)} min) – transit may fall outside window`);
     if (Math.min(pre, post) < tc.baseline_ideal_min) warnings.push("short baseline");
     const sc = scoreEvent(pred.staleness, snr, pre, post, moonUp, moonIllum, cfg);
+    if (p.projectWeight != null) { sc.project_weight = p.projectWeight; sc.score = Math.round(sc.score * p.projectWeight * 10) / 10; }
+    const alts = [];
+    if (p.ephems) for (const [src, eph] of Object.entries(p.ephems)) {
+      if (!eph || src === p.ephemSource) continue;
+      const a = altPrediction(eph, p, pred.tc);
+      alts.push({ source: src, tc: a.tc, sigmaMin: a.sigmaMin, deltaMin: (a.tc - pred.tc) * 1440 });
+      if (Math.abs((a.tc - pred.tc) * 1440) > 2 * Math.hypot(a.sigmaMin, pred.sigmaMin) + 1)
+        warnings.push(`${SOURCE_NAMES[src]} predicts mid-transit ${((a.tc - pred.tc) * 1440).toFixed(0)} min different – more than the uncertainties allow`);
+    }
     return { planet: p, pred, obsStart: night.jd[w0], obsEnd: night.jd[w1], i0: w0, i1: w1, pre, post, protStart, protEnd,
-      minAlt, maxAirmass: 1 / sin(minAlt), moonSep, moonUp, moonIllum, flip, noise, snr, ...sc, warnings, track: tr };
+      minAlt, maxAirmass: 1 / sin(minAlt), moonSep, moonUp, moonIllum, flip, noise, snr, ...sc, warnings, alts, track: tr };
   }
 
   function greedySchedule(events) {
@@ -417,7 +435,10 @@
     const rej = (k) => (rejected[k] = (rejected[k] || 0) + 1);
     if (night.darkStart == null) return { night, events, rejected: { "no darkness tonight": 1 }, schedule: [] };
     const lat = cfg.site.latitude, minAlt = minHorizon(cfg);
+    const listsLoaded = planets.some((p) => p.ephemSource);
+    const show = (cfg.projects || DEFAULTS.projects).show;
     for (const p of planets) {
+      if (listsLoaded && show !== "all" && !(show === "exoclock" ? p.exoclock : p.wanted)) { rej("not wanted by the projects"); continue; }
       if (90 - Math.abs(lat - p.dec) < minAlt) { rej("never high enough"); continue; }
       for (const pred of predictTransits(p, night.darkStart, night.darkEnd)) {
         const r = evaluate(pred, night, cfg);
@@ -441,8 +462,123 @@
       min_alt_deg: r(e.minAlt), max_airmass: r(e.maxAirmass, 2), moon_sep_min_deg: r(e.moonSep), moon_up: e.moonUp, moon_illum: r(e.moonIllum, 2),
       meridian_flip: { status: e.flip.status, flip_utc: isoUTC(e.flip.flip), meridian_utc: isoUTC(e.flip.meridian), note: e.flip.note },
       noise_ppt_per_min: r(e.noise, 2), snr: r(e.snr), score: e.score, timing_value: e.timing_value, quality: e.quality,
-      baseline_factor: e.baseline_factor, moon_factor: e.moon_factor, warnings: e.warnings,
+      baseline_factor: e.baseline_factor, moon_factor: e.moon_factor, project_weight: e.project_weight ?? null,
+      exoclock_priority: p.exoclock ?? null, epw_observations: p.epwObs ?? null, ephemeris_source: p.ephemSource || "nasa",
+      other_predictions: (e.alts || []).map((a) => ({ source: a.source, tc_utc: isoUTC(a.tc), tc_sigma_min: r(a.sigmaMin), delta_min: r(a.deltaMin) })),
+      warnings: e.warnings,
     };
+  }
+
+  // ------------------------------------------------------------------ project target lists
+  const ALIASES = [["cancri", "cnc"], ["hatp10", "wasp11"], ["wasp40", "hatp27"], ["wasp51", "hatp30"], ["wasp86", "kelt12"], ["kelt22", "wasp173"]];
+  /** Name key for matching across catalogues: "WASP-12 b", "WASP-12b", "wasp12b" → "wasp12b". */
+  function normName(n) {
+    let k = String(n || "").toLowerCase().replace(/[\s\-_]+/g, "").replace(/^(.*?)(a)?([b-i])$/, "$1$3");
+    const m = k.match(/^(.*?)([b-i])$/);
+    if (m) for (const [a, b] of ALIASES) if (m[1] === a) return b + m[2];
+    return k;
+  }
+
+  /** Exoplanet Watch results JSON (epw.ipac.caltech.edu/results/datasets/exoplanet_watch_results.json),
+      full or the slimmed mirror. Times are BJD_TDB. */
+  function parseEPW(text) {
+    const j = typeof text === "string" ? JSON.parse(text) : text;
+    const out = [];
+    for (const t of j.targets || []) {
+      const e = t.ephemeris || {};
+      const t0 = num(e.Tc), P = num(e.Period), t0Err = num(e.Tc_err), PErr = num(e.Period_err);
+      out.push({ name: t.name, host: t.host || "", obsCount: num(t.observation_count) || 0, updated: t.timestamp || j.timestamp || null,
+        ephem: t0 != null && P != null && t0Err != null && PErr != null ? { t0, t0Err, period: P, periodErr: PErr } : null });
+    }
+    return { list: out, updated: j.timestamp || null };
+  }
+  function slimEPW(text) {
+    const j = typeof text === "string" ? JSON.parse(text) : text;
+    return { timestamp: j.timestamp, targets: (j.targets || []).map((t) => ({ name: t.name, host: t.host, observation_count: t.observation_count,
+      ephemeris: t.ephemeris ? { Tc: t.ephemeris.Tc, Tc_err: t.ephemeris.Tc_err, Period: t.ephemeris.Period, Period_err: t.ephemeris.Period_err } : null })) };
+  }
+
+  const stripTags = (h) => h.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&plusmn;/g, "±").replace(/\s+/g, " ").trim();
+  /** Rows of the first table that looks like data, from HTML, CSV, TSV or pasted text. */
+  function parseTable(text) {
+    if (/<table/i.test(text)) {
+      let best = [];
+      for (const tbl of text.match(/<table[\s\S]*?<\/table>/gi) || []) {
+        const rows = (tbl.match(/<tr[\s\S]*?<\/tr>/gi) || []).map((tr) => (tr.match(/<t[hd][^>]*>[\s\S]*?<\/t[hd]>/gi) || []).map(stripTags));
+        if (rows.length > best.length) best = rows;
+      }
+      return best.filter((r) => r.length);
+    }
+    const lines = text.replace(/\r/g, "").split("\n").filter((l) => l.trim());
+    const delim = lines.length && lines[0].includes("\t") ? "\t" : ",";
+    return lines.map((l) => (delim === "\t" ? l.split("\t").map((c) => c.trim()) : parseCSVLine(l).map((c) => c.trim())));
+  }
+  const PRIORITIES = ["alert", "high", "medium", "low", "ttv"];
+  function normPriority(p) {
+    const s = String(p || "").toLowerCase();
+    if (/not an? exoclock target/.test(s)) return null;
+    for (const k of PRIORITIES) if (s.includes(k)) return k;
+    return s.trim() ? "other" : null;
+  }
+  /** ExoClock planet list exported/saved from exoclock.space (HTML page, CSV, or pasted table).
+      Columns are found by header name, so the exact layout doesn't matter. */
+  function parseExoClock(text) {
+    const rows = parseTable(text);
+    const hi = rows.findIndex((r) => r.some((c) => /planet|name/i.test(c)) && r.some((c) => /priority|status/i.test(c)));
+    if (hi < 0) throw new Error("Couldn't find a table with planet name and priority columns.");
+    const hdr = rows[hi].map((h) => h.toLowerCase());
+    const col = (re, not) => hdr.findIndex((h) => re.test(h) && !(not && not.test(h)));
+    const c = {
+      name: col(/planet|name/, /host|star|tic|toi/), priority: col(/priority|status/),
+      t0: col(/\bt0\b|t_?0|mid.?time|tmid|epoch|\btc\b/, /unc|err|±|\+\/-/), t0Err: col(/(t0|t_?0|mid|tmid|epoch|\btc\b).*(unc|err)|^(t0|tc).*±/),
+      period: col(/period/, /unc|err|±|\+\/-/), periodErr: col(/period.*(unc|err|±)/),
+    };
+    const list = [];
+    for (const r of rows.slice(hi + 1)) {
+      const name = r[c.name]; if (!name) continue;
+      const pr = normPriority(r[c.priority]); if (!pr) continue;
+      let ephem = null;
+      if (c.t0 >= 0 && c.period >= 0) {
+        // Values may be "2454237.53616 ± 3e-05" in one cell, or split across columns.
+        const split = (v) => { const m = String(v || "").split(/±|\+\/-/).map((x) => num(x)); return m; };
+        const [t0, t0e1] = split(r[c.t0]), [P, pe1] = split(r[c.period]);
+        const t0Err = c.t0Err >= 0 ? num(r[c.t0Err]) : t0e1, PErr = c.periodErr >= 0 ? num(r[c.periodErr]) : pe1;
+        if (t0 != null && P != null && t0Err != null && PErr != null && t0 > 2400000) ephem = { t0, t0Err, period: P, periodErr: PErr };
+      }
+      list.push({ name: name.replace(/\s*\(.*$/, "").trim(), priority: pr, ephem });
+    }
+    if (!list.length) throw new Error("Found the table but no rows with a priority.");
+    return { list, columns: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v >= 0 ? rows[hi][v] : null])) };
+  }
+
+  /** Attach project information to catalogue planets. Returns { planets, stats }. Planets keep their
+      NASA ephemeris in .nasa and use the first available source in cfg.projects.ephemeris_order. */
+  function applyProjects(planets, lists, cfg) {
+    const pc = cfg.projects || DEFAULTS.projects, order = pc.ephemeris_order || ["exoclock", "epw", "nasa"];
+    const ec = new Map((lists.exoclock || []).map((x) => [normName(x.name), x]));
+    const ep = new Map((lists.epw || []).map((x) => [normName(x.name), x]));
+    const seen = { exoclock: new Set(), epw: new Set() };
+    const out = planets.map((p) => {
+      const k = normName(p.name), e = ec.get(k), w = ep.get(k);
+      if (e) seen.exoclock.add(k); if (w) seen.epw.add(k);
+      const nasa = { t0: p.t0, t0Err: p.t0Err, period: p.period, periodErr: p.periodErr };
+      const eph = { exoclock: e && e.ephem, epw: w && w.ephem, nasa };
+      const src = order.find((s) => eph[s]) || "nasa";
+      const q = { ...p, ...eph[src], ephemSource: src, ephems: eph,
+        exoclock: e ? e.priority : null, epwObs: w ? w.obsCount : null, inEPW: !!w };
+      q.projectWeight = e ? pc.exoclock_weight[e.priority] ?? pc.exoclock_weight.other : w ? pc.epw_weight : pc.none_weight;
+      q.wanted = !!(e || w);
+      return q;
+    });
+    const unmatched = (m, s) => [...m.keys()].filter((k) => !s.has(k)).map((k) => m.get(k).name);
+    return { planets: out, stats: { exoclock: { total: ec.size, matched: seen.exoclock.size, unmatched: unmatched(ec, seen.exoclock) },
+      epw: { total: ep.size, matched: seen.epw.size, unmatched: unmatched(ep, seen.epw) } } };
+  }
+
+  /** Mid-transit predicted by another ephemeris for the transit nearest `tcUTC`. */
+  function altPrediction(eph, planet, tcUTC) {
+    const tcTT = ttFromUtc(tcUTC), n = Math.round((tcTT - eph.t0) / eph.period);
+    return { tc: bjdToUtcJd(eph.t0 + n * eph.period, planet.ra, planet.dec), sigmaMin: propagatedSigmaDays(eph.t0Err, eph.periodErr, n) * 1440 };
   }
 
   const Core = {
@@ -451,6 +587,7 @@
     tzOffsetMs, localToUtcMs, fmtLocal, isoUTC, addDays, todayIn, mergeConfig,
     tapQuery, tapURL, parseCatalog, demoCatalog, horizonLimit, maskAt, minHorizon,
     scintPptPerMin, noisePptPerMin, transitSNR, timingValue, scoreEvent,
+    SOURCE_NAMES, normName, parseEPW, slimEPW, parseTable, normPriority, parseExoClock, applyProjects, altPrediction,
     buildNight, indexOf, trackTarget, chartTrack, propagatedSigmaDays, predictTransits, planFlip, evaluate, greedySchedule, planNight, eventToJSON,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = Core;

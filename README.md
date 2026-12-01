@@ -13,6 +13,11 @@ A browser-based planner for **exoplanet transit-timing observations** (NASA Exop
   * set the target of the loaded sequence
 * **Exports:** the night plan as JSON (input for the next phase, sequence generation) or CSV.
 * **Catalogue:** the NASA Exoplanet Archive, downloaded directly, from a mirror this repo refreshes weekly, or by CSV import. It's cached on the device.
+* **What the projects want:** load the **ExoClock** planet list (saved page, CSV or pasted table, so you get each planet's priority and ExoClock's ephemeris) and the **Exoplanet Watch** results (targets in their pipeline, observation counts and their updated ephemerides).
+  * By default the plan shows only transits that appear in one of these lists.
+  * Each transit is weighted by its ExoClock priority (Alert ×2, High ×1.5, Medium ×1, Low ×0.6).
+  * Predictions use ExoClock's ephemeris first, then Exoplanet Watch's, then NASA's.
+  * Every transit shows the other sources' predictions, so disagreements stand out.
 * Red night theme, keyboard shortcuts (← → nights, ↑ ↓ transits, N night mode), demo mode, works offline once installed.
 
 Everything runs locally in the browser.
@@ -22,7 +27,10 @@ Everything runs locally in the browser.
 ## First run
 1. **Settings → Import site, horizon & flip from NINA** (with NINA running and the Advanced API enabled), or type your latitude and longitude. *Minimum altitude* applies in every direction. The horizon mask raises it wherever trees or houses block the view.
 2. **Catalogue → Update from NASA Exoplanet Archive.** If the browser blocks it, use *Update from mirror*, or open the query link, save the CSV and import it.
-3. **Night plan:** pick a transit, then *Frame in NINA* or *Set sequence target*.
+3. **Catalogue → Project target lists:**
+   * **ExoClock:** log in at exoclock.space, open the planet database, and save the page (or copy the table). Then import it or paste it into the app.
+   * **Exoplanet Watch:** use *Update from Exoplanet Watch*, or *Update from mirror* if the direct download is blocked.
+4. **Night plan:** pick a transit, then *Frame in NINA* or *Set sequence target*.
 
 ## Accuracy
 `core.js` is self-contained (no libraries) and is tested against astropy:
@@ -37,7 +45,7 @@ Everything runs locally in the browser.
 It also gives the same results as the Python reference planner in `source/reference/cnp`.
 
 ## Hosting on GitHub Pages
-*Settings → Pages*: deploy from branch **main**, folder **/ (root)**. Then run the **refresh catalogue** workflow once (*Actions → refresh catalogue → Run workflow*) to create `catalog.csv`. After that it refreshes every Monday.
+*Settings → Pages*: deploy from branch **main**, folder **/ (root)**. Then run the **refresh catalogue and target lists** workflow once (*Actions → Run workflow*) to create `catalog.csv` and `epw.json`. After that it refreshes every Monday. ExoClock isn't mirrored: its site asks automated tools not to download its pages, so its list is imported by hand from your own logged-in browser.
 
 ## NINA control from the hosted version
 NINA's Advanced API runs on `http://localhost:1888`. Chrome and Edge may ask for permission before a website can talk to devices on your local network; allow it when prompted. If it's blocked, use the downloaded single-file version.

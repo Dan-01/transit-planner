@@ -105,6 +105,19 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 a{color:var(--accent)}
 footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 20px}
 .best{color:var(--good);font-weight:700}
+.tag.p-alert{border-color:var(--bad);color:var(--bad);font-weight:700}
+.tag.p-high{border-color:var(--orange);color:var(--orange)}
+.tag.p-medium{border-color:var(--yellow);color:var(--yellow)}
+.tag.p-low,.tag.p-other{border-color:var(--muted);color:var(--muted)}
+.tag.p-ttv{border-color:var(--cyan);color:var(--cyan)}
+.tag.epw{border-color:var(--accent);color:var(--accent)}
+.lists{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}
+.lists>div{border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.lists h3{margin:0 0 6px;font-size:17px}
+.tip{background:var(--panel2);border:1px solid var(--line);border-left:5px solid var(--accent);border-radius:10px;padding:10px 14px;margin:10px 0;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+table.preds{margin-top:10px;font-size:14px} table.preds td:first-child,table.preds th:first-child{text-align:left}
+dialog textarea{width:100%;min-height:220px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px;font-family:ui-monospace,Consolas,monospace;font-size:12px}
+details summary{cursor:pointer;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -143,9 +156,11 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 20px}
       </div>
       <div class="grid">
         <div class="card">
-          <h2>Observable transits <span class="spacer"></span><span class="muted" id="rankNote" style="text-transform:none;letter-spacing:0"></span></h2>
+          <h2>Observable transits <span class="spacer"></span><span class="muted" id="rankNote" style="text-transform:none;letter-spacing:0"></span>
+            <select id="showFilter" title="Which transits to show"><option value="wanted">Projects' targets</option><option value="exoclock">ExoClock targets only</option><option value="all">All transiting planets</option></select></h2>
+          <div class="tip" id="listsTip" style="display:none"><span>Load the <b>ExoClock</b> and <b>Exoplanet Watch</b> target lists so the plan favours transits the projects actually want.</span><button data-go="catalog">Load target lists</button></div>
           <div class="tablewrap"><table id="rankTable">
-            <thead><tr><th>#</th><th>Planet</th><th>V</th><th title="Transit depth, parts per thousand">Depth</th><th>Ingress–Egress</th><th title="1σ uncertainty of predicted mid-transit, minutes">±Tc</th><th title="±Tc ÷ duration (ExoClock target < 0.083)">Stale</th><th>SNR</th><th>Min alt</th><th title="Meridian flip in baseline">Flip</th><th>Score</th></tr></thead>
+            <thead><tr><th>#</th><th>Planet</th><th title="ExoClock priority / Exoplanet Watch observations">Wanted by</th><th>V</th><th title="Transit depth, parts per thousand">Depth</th><th>Ingress–Egress</th><th title="1σ uncertainty of predicted mid-transit, minutes">±Tc</th><th title="±Tc ÷ duration (ExoClock target < 0.083)">Stale</th><th>SNR</th><th>Min alt</th><th title="Meridian flip in baseline">Flip</th><th>Score</th></tr></thead>
             <tbody></tbody></table></div>
           <div class="hint" id="rejectNote" style="margin-top:8px"></div>
         </div>
@@ -181,6 +196,36 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 20px}
       <div class="drop" id="drop">…or drop a CSV from the Exoplanet Archive here</div>
       <p class="hint">If the browser blocks the direct NASA download, <a id="lnkTap" target="_blank" rel="noopener">open the query in a new tab</a>, save the CSV, and import it. The mirror is a copy the GitHub workflow refreshes weekly.</p>
     </div>
+    <div class="card">
+      <h2>Project target lists – what the projects want observed</h2>
+      <div class="lists">
+        <div>
+          <h3>ExoClock (ESA Ariel)</h3>
+          <p id="ecStatus" class="muted"></p>
+          <div class="row">
+            <button class="primary" id="btnEcImport">Import ExoClock list…</button>
+            <input type="file" id="fileEC" accept=".html,.htm,.csv,.tsv,.txt" hidden>
+            <button id="btnEcPaste">Paste table…</button>
+            <button id="btnEcClear">Clear</button>
+          </div>
+          <p class="hint">Log in at <a href="https://www.exoclock.space/database/planets" target="_blank" rel="noopener">ExoClock → planet database ↗</a>, then either save the page (Ctrl+S, “Webpage, HTML only”) and import it, or select the table, copy, and paste it here. The app reads each planet's <b>priority</b> and, if the columns are there, ExoClock's ephemeris.</p>
+          <details id="ecDetails"><summary>Matching details</summary><div id="ecMatch" class="hint"></div></details>
+        </div>
+        <div>
+          <h3>Exoplanet Watch (NASA)</h3>
+          <p id="epwStatus" class="muted"></p>
+          <div class="row">
+            <button class="primary" id="btnEpwFetch">Update from Exoplanet Watch</button>
+            <button id="btnEpwMirror">Update from mirror</button>
+            <button id="btnEpwImport">Import file…</button>
+            <input type="file" id="fileEPW" accept=".json" hidden>
+            <button id="btnEpwClear">Clear</button>
+          </div>
+          <p class="hint">Reads the <a href="https://epw.ipac.caltech.edu/" target="_blank" rel="noopener">Exoplanet Watch results ↗</a>: targets in their pipeline, how many observations each has, and their updated ephemeris. If the direct download is blocked, <a href="https://epw.ipac.caltech.edu/results/datasets/exoplanet_watch_results.json" target="_blank" rel="noopener">open the JSON</a>, save it, and import it.</p>
+          <details><summary>Matching details</summary><div id="epwMatch" class="hint"></div></details>
+        </div>
+      </div>
+    </div>
   </section>
 
   <section id="tab-settings">
@@ -195,7 +240,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 20px}
       <h2>How to use</h2>
       <ol>
         <li><b>Settings:</b> enter your site, or use <i>Import from NINA</i> to read the latitude/longitude, horizon and meridian-flip limits from your active NINA profile.</li>
-        <li><b>Catalogue:</b> update from the NASA Exoplanet Archive (cached on this device; refresh weekly).</li>
+        <li><b>Catalogue:</b> update from the NASA Exoplanet Archive (cached on this device; refresh weekly), then load the <b>ExoClock</b> and <b>Exoplanet Watch</b> target lists so the plan shows what the projects want.</li>
         <li><b>Week ahead:</b> compare the next 7–14 nights against the forecast.</li>
         <li><b>Night plan:</b> the ranked list and timeline. Select a transit, then <i>Frame in NINA</i> or <i>Set sequence target</i>.</li>
         <li>After the night: reduce with EXOTIC and submit to AAVSO / ExoClock.</li>
@@ -205,7 +250,9 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 20px}
         <li><b>±Tc</b> – 1σ uncertainty of the predicted mid-transit today, propagated from the archive ephemeris.</li>
         <li><b>Stale</b> – ±Tc ÷ transit duration. ExoClock aims for under 1/12 (0.083). Higher means your timing is worth more.</li>
         <li><b>SNR</b> – predicted transit signal-to-noise for a 150 mm with your noise settings. Calibrate after your first real light curve.</li>
-        <li><b>Score</b> – 100 × timing value × quality × baseline × Moon factor.</li>
+        <li><b>Score</b> – 100 × timing value × quality × baseline × Moon factor × project weight (ExoClock Alert ×2, High ×1.5, Medium ×1, Low ×0.6, TTVs ×1.2; Exoplanet Watch-only ×1; neither ×0.5 – editable in Settings).</li>
+        <li><b>Wanted by</b> – ExoClock priority, and <b>EPW n</b> = the planet is in Exoplanet Watch's results with n observations so far.</li>
+        <li><b>Ephemeris</b> – once lists are loaded, predictions use ExoClock's ephemeris, then Exoplanet Watch's, then the NASA Archive's. The detail panel shows every source's prediction and flags disagreements.</li>
         <li><b>Flip</b> – ▲ means the meridian flip fits in a baseline; transits that would need a flip mid-transit are left out.</li>
       </ul>
       <h3>NINA</h3>
@@ -214,9 +261,10 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 20px}
       <p><kbd>←</kbd>/<kbd>→</kbd> previous/next night · <kbd>↑</kbd>/<kbd>↓</kbd> move through transits · <kbd>N</kbd> night mode</p>
     </div>
   </section>
-  <footer>Transit Planner __APP_VERSION__ · ephemerides: NASA Exoplanet Archive · everything runs in your browser</footer>
+  <footer>Transit Planner __APP_VERSION__ · data: NASA Exoplanet Archive, ExoClock, Exoplanet Watch · everything runs in your browser</footer>
 </main>
 <dialog id="dlgConfirm"><p id="confirmText"></p><div class="row" style="justify-content:flex-end"><button id="btnConfirmNo">Cancel</button><button class="primary" id="btnConfirmOk">Go</button></div></dialog>
+<dialog id="dlgPaste"><h3 style="margin-top:0">Paste the ExoClock planet table</h3><textarea id="pasteText" placeholder="Select the whole table on ExoClock's planet database page, copy, and paste here"></textarea><div class="row" style="justify-content:flex-end"><button id="btnPasteNo">Cancel</button><button class="primary" id="btnPasteOk">Import</button></div></dialog>
 <div class="toast" id="toast"></div>
 <script>
 /*__CORE__*/

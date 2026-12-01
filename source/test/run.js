@@ -64,4 +64,56 @@ ok(demo.planets.length === 300 && demo.planets[0].name.startsWith('DEMO-'), 'dem
 const q = C.parseCatalog('pl_name,ra,dec,pl_orbper,pl_tranmid,pl_trandur,pl_orbpererr1,pl_tranmiderr1\n"WASP-1, b",1,2,3,2459000,2,0.0001,0.001\n');
 ok(q.planets[0] && q.planets[0].name === 'WASP-1, b', 'quoted CSV fields');
 
+
+// ---------------------------------------------------------------- project target lists
+{
+  const FX = path.join(__dirname, 'fixtures');
+  ok(C.normName('WASP-12 b') === C.normName('WASP-12b') && C.normName('HAT-P-7 Ab') === 'hatp7b' && C.normName('WASP-40 b') === 'hatp27b' && C.normName('WASP-400 b') === 'wasp400b', 'name matching incl. aliases');
+  const epw = C.parseEPW(fs.readFileSync(path.join(FX, 'epw_sample.json'), 'utf8'));
+  const hd = epw.list.find((x) => x.name === 'HD 80606 b');
+  ok(hd && hd.obsCount === 16 && Math.abs(hd.ephem.t0 - 2459556.840878566) < 1e-9 && Math.abs(hd.ephem.period - 111.44097616646718) < 1e-9, 'Exoplanet Watch JSON parsed (published structure)');
+  const slim = C.parseEPW(JSON.stringify(C.slimEPW(fs.readFileSync(path.join(FX, 'epw_sample.json'), 'utf8'))));
+  ok(slim.list.length === epw.list.length && slim.list[1].ephem.t0 === epw.list[1].ephem.t0, 'slim mirror format round-trips');
+  const ecCsv = C.parseExoClock(fs.readFileSync(path.join(FX, 'exoclock_sample.csv'), 'utf8'));
+  ok(ecCsv.list.length === 100 && ecCsv.list[0].ephem && ecCsv.list[0].priority === 'high', `ExoClock CSV: ${ecCsv.list.length} planets, columns ${JSON.stringify(ecCsv.columns)}`);
+  const ecHtml = C.parseExoClock(fs.readFileSync(path.join(FX, 'exoclock_sample.html'), 'utf8'));
+  ok(ecHtml.list.length === 30 && ecHtml.list[0].ephem && Math.abs(ecHtml.list[0].ephem.t0Err - 0.00025) < 1e-12, 'ExoClock HTML table with "±" cells, non-targets skipped');
+  const ecNames = C.parseExoClock('Planet\tPriority\nWASP-12b\tHigh\nHAT-P-7b\tLow\n');
+  ok(ecNames.list.length === 2 && ecNames.list[0].ephem === null, 'ExoClock pasted names + priorities only');
+  let threw = false; try { C.parseExoClock('a,b\n1,2'); } catch { threw = true; }
+  ok(threw, 'unrecognised table gives a clear error');
+
+  const { planets: P2, stats } = C.applyProjects(cat.planets, { exoclock: ecCsv.list, epw: epw.list }, cfg);
+  ok(stats.exoclock.matched === 100 && stats.epw.matched === 100 && stats.epw.unmatched.includes('HD 80606 b'), `matching: ExoClock ${stats.exoclock.matched}/${stats.exoclock.total}, EPW ${stats.epw.matched}/${stats.epw.total}`);
+  const q = P2.find((x) => x.exoclock && x.inEPW);
+  const qe = ecCsv.list.find((x) => C.normName(x.name) === C.normName(q.name));
+  ok(q.ephemSource === 'exoclock' && q.t0 === qe.ephem.t0 && q.ephems.nasa.t0 !== q.t0, 'ExoClock ephemeris preferred, NASA kept for comparison');
+  const onlyEpw = P2.find((x) => !x.exoclock && x.inEPW);
+  ok(onlyEpw.ephemSource === 'epw' && onlyEpw.projectWeight === 1, 'Exoplanet Watch ephemeris used when no ExoClock entry');
+  ok(P2.filter((x) => x.wanted).length === new Set([...ecCsv.list, ...epw.list.filter((x) => x.name !== 'HD 80606 b')].map((x) => C.normName(x.name))).size, 'wanted = in either list');
+
+  let best = null;
+  for (const d of ['2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']) {
+    const all = C.planNight(P2, d, C.mergeConfig(cfg, { projects: { show: 'all' } }));
+    const wanted = C.planNight(P2, d, cfg);
+    const ecOnly = C.planNight(P2, d, C.mergeConfig(cfg, { projects: { show: 'exoclock' } }));
+    if (!(wanted.events.every((e) => e.planet.wanted) && ecOnly.events.every((e) => e.planet.exoclock) && all.events.length >= wanted.events.length && wanted.events.length >= ecOnly.events.length)) { best = 'filter'; break; }
+    const ev = all.events.find((e) => e.planet.exoclock && e.alts.length);
+    if (ev && !best) best = ev;
+  }
+  ok(best !== 'filter', 'show filter: all ⊇ wanted ⊇ ExoClock');
+  ok(best && best !== 'filter', 'found an ExoClock target with alternative predictions');
+  if (best && best !== 'filter') {
+    ok(best.project_weight === cfg.projects.exoclock_weight[best.planet.exoclock] && best.alts.some((a) => a.source === 'nasa'), `${best.planet.exoclock} target weighted ×${best.project_weight} with NASA comparison (Δ ${best.alts.map((a) => a.deltaMin.toFixed(1) + ' min').join(', ')})`);
+    const j = C.eventToJSON(best);
+    ok(j.exoclock_priority === best.planet.exoclock && j.ephemeris_source === 'exoclock' && j.other_predictions.length >= 1, 'JSON export carries project fields');
+  }
+  // deliberately inconsistent EPW ephemeris (+40 min) is flagged
+  const shifted = epw.list.find((x) => C.normName(x.name) === C.normName(cat.planets[0].name));
+  const pS = C.applyProjects([cat.planets[0]], { epw: [shifted] }, cfg).planets[0];
+  const pred = C.predictTransits(pS, 2461380, 2461400)[0];
+  const alt = C.altPrediction(pS.ephems.nasa, pS, pred.tc);
+  ok(Math.abs((alt.tc - pred.tc) * 1440 + 40) < 1, `alternative prediction Δ ${((alt.tc - pred.tc) * 1440).toFixed(1)} min for a 40-min ephemeris offset`);
+}
+
 process.exit(fail ? 1 : 0);
