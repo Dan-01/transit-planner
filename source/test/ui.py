@@ -75,18 +75,37 @@ async def main():
             ok(sel3 == 2, "row click selects")
             await pg.keyboard.press("ArrowDown")
             ok((await pg.evaluate("App.S.plan.events.indexOf(App.S.sel)")) == 3, "arrow key moves selection")
-            # chart views: light curve, sky dome, orbit
-            for v, shot in [("lc", "13_lightcurve"), ("sky", "14_sky"), ("orbit", "15_orbit")]:
-                await pg.click(f"#detail .vtabs button[data-v={v}]"); await pg.wait_for_timeout(400)
-                ok(await pg.evaluate(f"App.S.view === '{v}' && document.querySelector('#detail .vtabs button.on').dataset.v === '{v}'"), f"view tab {v}")
-                await pg.locator("#detail").screenshot(path=OUT / f"{shot}.png")
-            await pg.click("#detail .vtabs button[data-v=sky]"); await pg.wait_for_timeout(300)
-            hit = await pg.evaluate("(() => { const h = App.S.skyHits.find(x => x.e !== App.S.sel); if (!h) return null; const r = document.getElementById('altCanvas').getBoundingClientRect(); return {x: r.left + h.X, y: r.top + h.Y, name: h.e.planet.name}; })()")
-            if hit:
-                await pg.mouse.click(hit["x"], hit["y"]); await pg.wait_for_timeout(400)
-                ok(await pg.evaluate("App.S.sel.planet.name") == hit["name"], "clicking a sky track selects that transit")
+            # chart views: light curve, 3D sky dome, 3D orbit – in the full-width chart card
+            ok(await pg.evaluate("document.getElementById('chartCard').getBoundingClientRect().width > document.getElementById('detail').getBoundingClientRect().width * 1.5"), "chart card is wider than the detail panel")
+            for v, shot in [("alt", "17_altitude"), ("lc", "13_lightcurve"), ("sky", "14_sky"), ("orbit", "15_orbit")]:
+                await pg.click(f"#chartCard .vtabs button[data-v={v}]"); await pg.wait_for_timeout(900)
+                ok(await pg.evaluate(f"App.S.view === '{v}' && document.querySelector('#chartCard .vtabs button.on').dataset.v === '{v}'"), f"view tab {v}")
+                if v in ("sky", "orbit") and await pg.evaluate("App.T3.failed || !window.THREE"):
+                    print("SKIP no WebGL here – flat fallback shown")
+                elif v in ("sky", "orbit"):
+                    ok(await pg.evaluate("!!App.T3.scene && !document.getElementById('glBox').hidden && document.getElementById('altCanvas').hidden"), f"{v}: 3D scene rendered")
+                await pg.locator("#chartCard").screenshot(path=OUT / f"{shot}.png")
+            if await pg.evaluate("!App.T3.failed && !!window.THREE"):
+                await pg.click("#chartCard .vtabs button[data-v=sky]"); await pg.wait_for_timeout(600)
+                ok(not await pg.is_hidden("#chartTime"), "sky: time slider shown")
+                mn = await pg.evaluate("+document.getElementById('chartSlider').min")
+                await pg.evaluate(f"(() => {{ const s = document.getElementById('chartSlider'); s.value = {mn} + 0.1; s.dispatchEvent(new Event('input')); }})()"); await pg.wait_for_timeout(200)
+                ok("at" in await pg.inner_text("#skyNow") and ":" in await pg.inner_text("#chartTimeLabel"), "time slider moves the target and updates the readout")
+                hit = await pg.evaluate("""(() => { const T = App.T3, r = T.r.domElement.getBoundingClientRect();
+                    for (const m of T.pick) { if (m.userData.e === App.S.sel) continue; const p = m.userData.mid.clone().project(T.cam);
+                      if (Math.abs(p.x) < 0.9 && Math.abs(p.y) < 0.9) return {x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height, name: m.userData.e.planet.name}; } return null; })()""")
+                if hit:
+                    await pg.mouse.click(hit["x"], hit["y"]); await pg.wait_for_timeout(600)
+                    ok(await pg.evaluate("App.S.sel.planet.name") == hit["name"], "clicking another track in the 3D sky selects it")
+                else:
+                    print("SKIP no other planned track visible to click")
+            await pg.click("#btnChartFull"); await pg.wait_for_timeout(700)
+            ok(await pg.evaluate("document.getElementById('chartCard').classList.contains('full') && (App.T3.failed || App.T3.r.getSize(new THREE.Vector2()).y > 500)"), "chart full screen")
+            await pg.screenshot(path=OUT / "18_sky_full.png")
+            await pg.keyboard.press("Escape"); await pg.wait_for_timeout(300)
+            ok(await pg.evaluate("!document.getElementById('chartCard').classList.contains('full')"), "Esc leaves full screen")
             ok(await pg.evaluate("localStorage.getItem('tp.view')") == '"sky"', "chosen chart view is remembered")
-            await pg.click("#detail .vtabs button[data-v=alt]")
+            await pg.click("#chartCard .vtabs button[data-v=alt]")
             ok(await pg.evaluate("document.querySelector('header').dataset.sky !== undefined"), "header follows the sky colour")
             # EXOTIC hand-off
             await pg.click("#detail details.after summary")

@@ -6,8 +6,9 @@ from pathlib import Path
 
 root = Path(__file__).parent
 html = (root / "src/template.html").read_text()
+html = html.replace("/*__THREE__*/", (root / "vendor/three.min.js").read_text())
 html = html.replace("/*__CORE__*/", (root / "src/core.js").read_text())
-html = html.replace("/*__APP__*/", (root / "src/app.js").read_text().replace("/*__VISUALS__*/", (root / "src/visuals.js").read_text()))
+html = html.replace("/*__APP__*/", (root / "src/app.js").read_text().replace("/*__VISUALS__*/", (root / "src/visuals.js").read_text() + (root / "src/three-views.js").read_text()))
 ver = _dt.date.today().strftime("%Y.%m.%d") + "+" + hashlib.sha1(html.encode()).hexdigest()[:7]
 html = html.replace("__APP_VERSION__", ver)
 dist = root / "dist"; dist.mkdir(exist_ok=True)

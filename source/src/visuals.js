@@ -25,40 +25,68 @@
     return { illum: ph.illum, waxing: ph.waxing, html: `${moonIcon(ph.illum, ph.waxing)} <b>${Math.round(ph.illum * 100)}%</b>` };
   }
 
-  // ---------------------------------------------------------------- detail view switcher
-  const VIEWS = [["alt", "Altitude"], ["lc", "Light curve"], ["sky", "Sky"], ["orbit", "Orbit"]];
-  function viewTabs() {
-    const v = S.view || "alt";
-    return `<div class="vtabs" role="tablist" aria-label="Chart">${VIEWS.map(([k, l]) => `<button role="tab" data-v="${k}" class="${k === v ? "on" : ""}" aria-selected="${k === v}">${l}</button>`).join("")}</div>`;
+  // ---------------------------------------------------------------- chart card: view switcher, full screen
+  const VIEW_LABEL = { alt: "Altitude", lc: "Expected light curve", sky: "Sky 3D", orbit: "Orbit 3D" };
+  const chartFull = () => $("chartCard").classList.contains("full");
+  /** Chart height: tall in the card, the whole window in full screen. */
+  function chartH() {
+    const vh = window.innerHeight || 800;
+    return chartFull() ? Math.max(320, vh - ($("chartCard").querySelector("h2").offsetHeight + ($("chartTime").hidden ? 0 : 56) + 70)) : Math.round(Math.min(560, Math.max(380, vh * 0.55)));
   }
-  function wireViewTabs(e) {
-    document.querySelectorAll("#detail .vtabs button").forEach((b) => (b.onclick = () => {
-      S.view = b.dataset.v; store.set("view", S.view);
-      document.querySelectorAll("#detail .vtabs button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b); });
-      drawAltChart(e);
-    }));
+  function wireChartCard() {
+    document.querySelectorAll("#chartCard .vtabs button").forEach((b) => (b.onclick = () => { S.view = b.dataset.v; store.set("view", S.view); if (S.sel) drawAltChart(S.sel); }));
+    $("btnChartFull").onclick = () => toggleChartFull(!chartFull());
+    $("altCanvas").onclick = skyClick;
+    $("chartSlider").oninput = () => { S.chartT = +$("chartSlider").value; T3.onTime?.(S.chartT); };
+    $("btnChartNow").onclick = () => setChartTime(Core.jdFromMs(nowMs()));
+    $("btnChartMid").onclick = () => S.sel && setChartTime(S.sel.pred.tc);
+  }
+  function toggleChartFull(on) {
+    $("chartCard").classList.toggle("full", on); document.body.classList.toggle("chart-full", on);
+    $("btnChartFull").setAttribute("aria-pressed", on); $("btnChartFull").textContent = on ? "✕" : "⤢";
+    $("btnChartFull").title = on ? "Leave full screen (Esc)" : "Full screen (Esc to leave)";
+    if (S.sel) { T3.key = null; drawAltChart(S.sel); }
+  }
+  function setChartTime(jd) {
+    const sl = $("chartSlider"); jd = Math.max(+sl.min, Math.min(+sl.max, jd));
+    sl.value = jd; S.chartT = jd; T3.onTime?.(jd);
   }
   function drawAltChart(e) {
+    const cv = $("altCanvas"); if (!cv || !S.plan) return;
     cancelAnimationFrame(S.orbitRAF);
-    const cv = $("altCanvas"); if (!cv) return;
-    const v = S.view || "alt";
+    let v = S.view || "alt"; if (!VIEW_LABEL[v]) v = S.view = "alt";
+    document.querySelectorAll("#chartCard .vtabs button").forEach((b) => { b.classList.toggle("on", b.dataset.v === v); b.setAttribute("aria-selected", b.dataset.v === v); });
+    $("chartTitle").innerHTML = `${esc(VIEW_LABEL[v])} <span class="muted" style="text-transform:none;letter-spacing:0">· ${esc(e.planet.name)}</span>`;
+    const want3D = (v === "sky" || v === "orbit") && gl3D();
+    if (want3D) {
+      cv.hidden = true; $("glBox").hidden = false;
+      if (T3.key === v + "|" + Core.logKey(e.planet.name, e.pred.tc) + "|" + S.date && T3.e === e) { T3.refresh?.(); return; }
+      if (v === "sky") sky3D(e); else orbit3D(e);
+      return;
+    }
+    stop3D(); cv.hidden = false; $("glBox").hidden = true; $("chartTime").hidden = true; $("chartOverlay").innerHTML = "";
     cv.style.cursor = v === "sky" ? "pointer" : "default";
-    cv.setAttribute("aria-label", { alt: "Altitude through the night", lc: "Expected light curve", sky: "All-sky map of tonight's targets", orbit: "Animated transit geometry" }[v] + ` – ${e.planet.name}`);
+    cv.setAttribute("aria-label", `${VIEW_LABEL[v]} – ${e.planet.name}`);
+    $("chartHint").textContent = v === "alt" ? "Sunset to sunrise. Shaded: twilight and darkness; blue: observing window, brighter: the transit; yellow dashes: timing uncertainty; red dashes: your horizon limit."
+      : v === "lc" ? "Simulated from your noise settings and a limb-darkened model, one hour either side of the observing window. Grey dots: 1-minute frames; white: 10-minute bins; yellow bands: timing uncertainty."
+      : "3D view unavailable in this browser – showing a flat version.";
     if (v === "lc") drawLightCurve(e); else if (v === "sky") drawSky(e); else if (v === "orbit") drawOrbit(e); else drawAltitude(e);
   }
 
   // ---------------------------------------------------------------- expected light curve
   function drawLightCurve(e) {
-    const cv = $("altCanvas"), { g, w, h } = setupCanvas(cv, 280), p = e.planet, pr = e.pred, { k, b, bKnown } = geom(p);
+    const cv = $("altCanvas"), { g, w, h } = setupCanvas(cv, chartH()), p = e.planet, pr = e.pred, { k, b, bKnown } = geom(p), n = S.plan.night;
     g.fillStyle = css("--canvasbg"); g.fillRect(0, 0, w, h);
-    const L = 46, R = 10, top = 14, bottom = h - 26, j0 = e.obsStart, j1 = e.obsEnd, T14 = pr.durMin / 1440;
+    const L = 46, R = 10, top = 14, bottom = h - 26, j0 = Math.max(n.jd[0], e.obsStart - 1 / 24), j1 = Math.min(n.jd[n.n - 1], e.obsEnd + 1 / 24), T14 = pr.durMin / 1440;
     const x = (jd) => L + ((jd - j0) / (j1 - j0)) * (w - L - R);
     const depth = 1 - Core.transitFlux(pr.tc, pr.tc, T14, k, b), noise = e.noise / 1000;
     const lo = 1 - depth - 3.2 * noise, hi = 1 + 3.2 * noise, y = (f) => bottom - ((f - lo) / (hi - lo)) * (bottom - top);
+    g.fillStyle = css("--panel2"); g.globalAlpha = 0.55;
+    g.fillRect(x(j0), top, x(e.obsStart) - x(j0), bottom - top); g.fillRect(x(e.obsEnd), top, x(j1) - x(e.obsEnd), bottom - top); g.globalAlpha = 1;
     // timing-uncertainty bands at ingress/egress, flip span
     g.fillStyle = css("--yellow"); g.globalAlpha = 0.12;
     g.fillRect(x(e.protStart), top, x(pr.ingress) - x(e.protStart), bottom - top); g.fillRect(x(pr.egress), top, x(e.protEnd) - x(pr.egress), bottom - top);
-    if (e.flip.flip) { g.fillStyle = css("--warn"); g.globalAlpha = 0.25; g.fillRect(x(e.flip.flip), top, x(e.flip.flipLatest + S.cfg.mount.flip_duration_min / 1440) - x(e.flip.flip), bottom - top); }
+    if (e.flip.flip) { const fx0 = x(e.flip.flip), fx1 = x(e.flip.flipLatest + S.cfg.mount.flip_duration_min / 1440); g.fillStyle = css("--warn"); g.globalAlpha = 0.25; g.fillRect(fx0, top, fx1 - fx0, bottom - top); g.globalAlpha = 1; g.font = "11px Segoe UI, system-ui, sans-serif"; g.textAlign = "center"; g.fillText("flip", (fx0 + fx1) / 2, bottom - 6); }
     g.globalAlpha = 1;
     // axes
     g.strokeStyle = css("--line"); g.fillStyle = css("--muted"); g.font = "12px Segoe UI, system-ui, sans-serif"; g.textAlign = "right";
@@ -68,7 +96,7 @@
     // simulated 1-minute points (same pseudo-random noise each time for this transit)
     const rnd = seeded(hashStr(p.name + pr.tc.toFixed(3)));
     g.fillStyle = css("--muted");
-    for (let t = j0; t <= j1; t += 1 / 1440) {
+    for (let t = e.obsStart; t <= e.obsEnd; t += 1 / 1440) {
       if (e.flip.flip && t >= e.flip.flip && t <= e.flip.flipLatest + S.cfg.mount.flip_duration_min / 1440) continue;
       const f = Core.transitFlux(t, pr.tc, T14, k, b) + gauss(rnd) * noise;
       g.globalAlpha = 0.55; g.fillRect(x(t) - 1.5, y(f) - 1.5, 3, 3);
@@ -77,7 +105,7 @@
     // 10-minute bins
     g.fillStyle = css("--text");
     const rnd2 = seeded(hashStr(p.name + pr.tc.toFixed(3)));
-    for (let t0 = j0; t0 + 10 / 1440 <= j1; t0 += 10 / 1440) {
+    for (let t0 = e.obsStart; t0 + 10 / 1440 <= e.obsEnd; t0 += 10 / 1440) {
       let s = 0, n = 0;
       for (let t = t0; t < t0 + 10 / 1440; t += 1 / 1440) { s += Core.transitFlux(t, pr.tc, T14, k, b) + gauss(rnd2) * noise; n++; }
       g.beginPath(); g.arc(x(t0 + 5 / 1440), y(s / n), 3.2, 0, 2 * Math.PI); g.fill();
@@ -95,7 +123,7 @@
 
   // ---------------------------------------------------------------- all-sky dome
   function drawSky(sel) {
-    const cv = $("altCanvas"), { g, w, h } = setupCanvas(cv, 320), n = S.plan.night, night = isNight();
+    const cv = $("altCanvas"), { g, w, h } = setupCanvas(cv, chartH()), n = S.plan.night, night = isNight();
     g.fillStyle = css("--canvasbg"); g.fillRect(0, 0, w, h);
     const R = Math.min(w, h) / 2 - 22, cx = w / 2, cy = h / 2;
     const P = (alt, az) => { const r = (R * (90 - Math.max(0, alt))) / 90; return [cx - r * Math.sin(az * Core.D2R), cy - r * Math.cos(az * Core.D2R)]; };
@@ -158,7 +186,7 @@
 
   // ---------------------------------------------------------------- orbit cartoon
   function drawOrbit(e) {
-    const cv = $("altCanvas"), { g, w, h } = setupCanvas(cv, 280), p = e.planet, { k, b, bKnown } = geom(p), night = isNight();
+    const cv = $("altCanvas"), { g, w, h } = setupCanvas(cv, chartH()), p = e.planet, { k, b, bKnown } = geom(p), night = isNight();
     const Rs = Math.min(h * 0.36, w * 0.22), cx = w / 2, cy = h / 2 - 8, span = (1 + k) * Rs + 40;
     const tau = Core.ingressMin(e.pred), flat = tau == null ? null : e.pred.durMin - 2 * tau;
     const period = 7000, t0 = performance.now();

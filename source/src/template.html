@@ -226,6 +226,27 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
   .form label{grid-template-columns:1fr 130px}
   .steps li{grid-template-columns:32px 1fr} .steps .n{width:30px;height:30px}
 }
+/* ---- chart card */
+#chartCard h2{flex-wrap:wrap}
+#chartCard .vtabs{margin:0}
+#chartBox{position:relative;border-radius:10px;overflow:hidden;background:var(--canvasbg)}
+#chartBox canvas{display:block;width:100%}
+#chartBox [hidden],#chartTime[hidden]{display:none!important}
+#glBox{position:relative;touch-action:none;cursor:grab}
+#glBox:active{cursor:grabbing}
+#glBox canvas{display:block}
+#chartOverlay{position:absolute;left:10px;top:8px;pointer-events:none;font-size:13px;color:var(--text);text-shadow:0 1px 2px #000;max-width:60%}
+#chartOverlay .ovl-btns{pointer-events:auto;margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}
+#chartOverlay .ovl-btns button{min-height:30px;padding:2px 10px;font-size:13px;background:color-mix(in srgb,var(--panel2) 85%,transparent)}
+#chartOverlay .ovl-btns button.on{border-color:var(--accent);color:var(--accent)}
+#chartOverlay canvas{margin-top:6px;border-radius:6px;background:color-mix(in srgb,var(--canvasbg) 75%,transparent);border:1px solid var(--line)}
+#chartOverlay .muted{color:var(--muted)}
+.timebar{align-items:center;margin-top:8px}
+.timebar input[type=range]{flex:1;min-width:160px;accent-color:var(--accent)}
+.timebar b{font-variant-numeric:tabular-nums;min-width:15ch}
+#chartCard.full{position:fixed;inset:0;z-index:60;margin:0;border-radius:0;overflow:auto;padding:12px 16px}
+body.chart-full{overflow:hidden}
+.chartjump{margin-top:6px}
 /* ---- visuals & motion */
 header{transition:background 2s ease}
 .vtabs{display:flex;gap:4px;margin:10px 0 6px;flex-wrap:wrap}
@@ -324,6 +345,14 @@ pre.cmd{background:var(--canvasbg);border:1px solid var(--line);border-radius:8p
           <div class="tablewrap"><table id="recTable"><thead><tr><th title="Mid-transit time from the ExoClock scheduler">Scheduler mid</th><th>Planet</th><th>Priority</th><th title="Minimum aperture ExoClock asks for">Min ap.</th><th title="Our predicted mid-transit">Our mid</th><th title="Our prediction minus the scheduler's, minutes">Δ min</th><th>Verdict</th></tr></thead><tbody></tbody></table></div>
           <div class="hint" style="margin-top:6px">Click a row to open that transit.</div>
         </div>
+      </div>
+      <div class="card" id="chartCard" hidden>
+        <h2><span id="chartTitle">Charts</span> <span class="spacer"></span>
+          <span class="vtabs" role="tablist" aria-label="Chart"><button role="tab" data-v="alt">Altitude</button><button role="tab" data-v="lc">Light curve</button><button role="tab" data-v="sky">Sky 3D</button><button role="tab" data-v="orbit">Orbit 3D</button></span>
+          <button id="btnChartFull" class="icon" title="Full screen (Esc to leave)" aria-label="Full screen" aria-pressed="false">⤢</button></h2>
+        <div id="chartBox"><canvas id="altCanvas" role="img"></canvas><div id="glBox" hidden></div><div id="chartOverlay"></div></div>
+        <div class="row timebar" id="chartTime" hidden><label for="chartSlider">Time</label><input type="range" id="chartSlider" min="0" max="1" step="0.0006944"><b id="chartTimeLabel"></b><button class="small" id="btnChartNow">Now</button><button class="small" id="btnChartMid">Mid-transit</button></div>
+        <div class="hint" id="chartHint"></div>
       </div>
     </div>
   </section>
@@ -457,7 +486,14 @@ pre.cmd{background:var(--canvasbg);border:1px solid var(--line);border-radius:8p
         <li><b>Flip</b> – ▲ the meridian flip falls in a baseline. <b>▲ mid</b> it falls in the flat bottom of the transit (between 2nd and 3rd contact, with your margin and the timing uncertainty allowed for). Each half then still has its own baseline and one contact, so the mid-time is recoverable if you <b>normalise the two halves separately before fitting</b>. Flips that could land in ingress/egress, in grazing transits, or where the impact parameter is unknown are left out. NINA chooses the exact flip moment, so the whole span from “flip from” to “must flip by” (plus the flip itself) must be safe.</li>
       </ul>
       <h3>Chart views</h3>
-      <p>Under each transit: <b>Altitude</b> through the night; <b>Light curve</b> – what to expect, simulated with your noise model, limb darkening, the timing-uncertainty bands and any flip gap (b = 0.5 assumed when the archive has no impact parameter); <b>Sky</b> – an all-sky map (N up, E left) of tonight's tracks against your horizon, with the Moon at mid-transit (click a track to select it); <b>Orbit</b> – the planet crossing its star at the impact parameter, with ingress and flat-bottom durations. The Week ahead tab also has a 30-night <b>Month at a glance</b> heatmap with the Moon's phase.</p>
+      <p>The chart card under the transit table follows the selected transit; <b>⤢</b> makes it full screen (<kbd>Esc</kbd> to leave).</p>
+      <ul>
+        <li><b>Altitude</b> – sunset to sunrise: darkness, your horizon limit, the Moon, the observing window, the transit and its timing uncertainty, the meridian and the flip window.</li>
+        <li><b>Light curve</b> – what to expect, simulated with your noise settings and a limb-darkened model, one hour either side of the observing window, with the timing-uncertainty bands and any flip gap (b = 0.5 is assumed when the archive has no impact parameter).</li>
+        <li><b>Sky 3D</b> – <i>In the garden</i>: look around your sky as if standing at the scope (drag to look, scroll or pinch to zoom); <i>Outside</i> and <i>From above</i> show the whole dome. Green is usable sky, red is below your limit or obstructions, the yellow line is the meridian. The selected transit's path has hour marks and an arrow; the time slider moves the target and the Moon through the night. Click another transit's track to select it.</li>
+        <li><b>Orbit 3D</b> – the orbit to scale in star radii, fitted to the catalogue's duration, depth and impact parameter. <i>Earth's view</i> shows the planet crossing the star's face; <i>Side view</i> and <i>Whole orbit</i> show why the impact parameter sets the shape of the transit. A small light curve follows the planet.</li>
+      </ul>
+      <p>The Week ahead tab also has a 30-night <b>Month at a glance</b> heatmap with the Moon's phase.</p>
       <h3>Reducing the data (Mac)</h3>
       <p><b>EXOTIC</b> (Exoplanet Watch's pipeline) runs on macOS: <code>pip install exotic</code> into a Python 3.10 environment. Set your AAVSO observer code, filter code and data folder in Settings, then use <i>Download inits.json</i> – planet, ephemeris, coordinates, site, camera and flip notes are filled in; add the target and comparison pixel positions. Run with <code>-nea</code> so EXOTIC fills the star's parameters from the NASA Archive. For a <b>▲ mid</b> transit, run photometry only (<code>-phot</code>), split and renormalise the halves with <a href="source/tools/flipfix.py">flipfix.py</a> (the panel gives the exact BJD<sub>TDB</sub> times), then fit the result with <code>-pre</code>. <b>AstroImageJ</b> is a good GUI alternative with its own meridian-flip option. <b>PixInsight</b> is fine for calibration (WBPP with registration and integration turned off) but has no transit fitting or AAVSO report, so finish in EXOTIC or AstroImageJ.</p>
       <h3>Session view (at the scope)</h3>
@@ -487,6 +523,9 @@ pre.cmd{background:var(--canvasbg);border:1px solid var(--line);border-radius:8p
   <div id="sessBody"></div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite" title="Click to dismiss"></div>
+<script>
+/*__THREE__*/
+</script>
 <script>
 /*__CORE__*/
 </script>

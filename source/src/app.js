@@ -561,10 +561,12 @@ const App = (() => {
   function drawAltitude(e) {
     const cv = $("altCanvas"); if (!cv) return;
     const n = S.plan.night, tr = e.track;
-    const { g, w, h } = setupCanvas(cv, 280);
+    const { g, w, h } = setupCanvas(cv, chartH());
     g.fillStyle = css("--canvasbg"); g.fillRect(0, 0, w, h);
     const L = 34, R = 10, top = 10, bottom = h - 24;
-    const j0 = n.darkStart - 1 / 24, j1 = n.darkEnd + 1 / 24;
+    // sunset → sunrise (falls back to the dark hours ± 1 h)
+    let a0 = 0, a1 = n.n - 1; while (a0 < n.n - 1 && n.sunAlt[a0] > 0) a0++; while (a1 > 0 && n.sunAlt[a1] > 0) a1--;
+    const j0 = a0 < a1 ? n.jd[a0] : n.darkStart - 1 / 24, j1 = a0 < a1 ? n.jd[a1] : n.darkEnd + 1 / 24;
     const x = (jd) => L + ((jd - j0) / (j1 - j0)) * (w - L - R), y = (alt) => bottom - (Math.max(0, alt) / 90) * (bottom - top);
     shadeNight(g, n, x, top, bottom, j0, j1);
     shadeClouds(g, x, top, bottom, j0, j1);
@@ -595,7 +597,8 @@ const App = (() => {
 
   function renderDetail() {
     const e = S.sel, box = $("detail");
-    if (!e) { box.innerHTML = `<div class="empty">Select a transit to see its altitude chart and send it to NINA.</div>`; return; }
+    $("chartCard").hidden = !e;
+    if (!e) { stop3D(); box.innerHTML = `<div class="empty">Select a transit to see its charts and send it to NINA.</div>`; return; }
     const p = e.planet, pr = e.pred, inPlan = S.plan.schedule.includes(e);
     const raH = p.ra / 15, rah = Math.floor(raH), ram = Math.floor((raH - rah) * 60), ras = ((raH - rah) * 60 - ram) * 60;
     const dd = Math.abs(p.dec), dg = Math.floor(dd), dm = Math.floor((dd - dg) * 60), ds = ((dd - dg) * 60 - dm) * 60;
@@ -623,16 +626,14 @@ const App = (() => {
       </div>
       ${logPanel(e)}
       ${e.warnings.length ? `<ul class="warns">${e.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
-      ${viewTabs()}
-      <canvas id="altCanvas" height="280" role="img" aria-label="Altitude of ${esc(p.name)} through the night"></canvas>
+      <div class="hint chartjump">Charts for this transit are <a href="#chartCard">below the table</a>.</div>
       ${afterNight(e)}
       ${predTable(e)}
       <div class="row">
         <a href="https://exoplanetarchive.ipac.caltech.edu/overview/${encodeURIComponent(p.host || p.name)}" target="_blank" rel="noopener">Archive page ↗</a>
       </div>
       <div class="hint" style="margin-top:8px">${pr.fromSchedule ? "Times from the ExoClock scheduler" : `Epoch ${pr.epoch} from the ${Core.SOURCE_NAMES[p.ephemSource || "nasa"]} reference`} · duration ${pr.durMin.toFixed(0)} min · noise ${e.noise.toFixed(2)} ppt/min</div>`;
-    wireLogPanel(e); wireViewTabs(e); wireAfterNight(e);
-    $("altCanvas").onclick = skyClick;
+    wireLogPanel(e); wireAfterNight(e);
     $("btnFrame").onclick = () => ninaFrame(e, false);
     $("btnSlew").onclick = () => ninaFrame(e, true);
     $("btnSeqTarget").onclick = () => ninaSetTarget(e);
@@ -856,7 +857,7 @@ const App = (() => {
     if (t === "week" && siteReady() && S.planets.length && !$("btnWeek").disabled && S.weekFor !== S.date + "|" + $("weekNights").value + "|" + S.weekCache.size) planWeek();
     if (t === "tonight") requestAnimationFrame(() => S.plan && (drawGantt(), S.sel && drawAltChart(S.sel)));
   }
-  function setNightMode(on) { document.documentElement.classList.toggle("night", on); store.set("night", on); $("btnNight").setAttribute("aria-pressed", on); if (S.plan) { drawGantt(); if (S.sel) drawAltChart(S.sel); } updateHeaderSky(); }
+  function setNightMode(on) { document.documentElement.classList.toggle("night", on); store.set("night", on); $("btnNight").setAttribute("aria-pressed", on); if (S.plan) { drawGantt(); T3.key = null; if (S.sel) drawAltChart(S.sel); } updateHeaderSky(); }
 
   function init() {
     S.sessAlerts = store.get("sessAlerts", false);
@@ -947,6 +948,7 @@ const App = (() => {
     $("btnNinaImport").onclick = ninaImport;
     $("btnWeek").onclick = planWeek;
     $("btnCal").onclick = buildCalendar;
+    wireChartCard();
     $("calGrid").onclick = (ev) => { const c = ev.target.closest("button[data-d]"); if (c) { setDate(c.dataset.d); showTab("tonight"); } };
     $("btnExportJSON").onclick = () => S.plan && download(`transit-plan-${S.date}.json`, planJSON(), "application/json");
     $("btnExportCSV").onclick = () => S.plan && download(`transit-plan-${S.date}.csv`, planCSV(), "text/csv");
@@ -967,6 +969,7 @@ const App = (() => {
     };
     document.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape" && !$("session").hidden) { closeSession(); return; }
+      if (ev.key === "Escape" && $("chartCard").classList.contains("full")) { toggleChartFull(false); return; }
       if (/INPUT|TEXTAREA|SELECT/.test(ev.target.tagName) || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.key === "ArrowLeft") $("btnPrev").click();
       else if (ev.key === "ArrowRight") $("btnNext").click();
@@ -997,5 +1000,5 @@ const App = (() => {
     if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
   }
   document.addEventListener("DOMContentLoaded", init);
-  return { S, Core, replan, setDate, ninaTest, planJSON };
+  return { S, T3, Core, replan, setDate, ninaTest, planJSON };
 })();
