@@ -732,12 +732,68 @@
     return { tc: bjdToUtcJd(eph.t0 + n * eph.period, planet.ra, planet.dec), sigmaMin: propagatedSigmaDays(eph.t0Err, eph.periodErr, n) * 1440 };
   }
 
+  // ------------------------------------------------------------------ cloud forecast (Open-Meteo, several models)
+  // Best-match at Open-Meteo uses DWD ICON for the UK and excludes the Met Office models, so each model is
+  // requested explicitly (one request per model, so one unknown/failed model can't break the rest).
+  const WEATHER_MODELS = [["ukmo_seamless", "Met Office"], ["ecmwf_ifs025", "ECMWF"], ["icon_seamless", "DWD ICON"], ["gfs_seamless", "NOAA GFS"]];
+  /** Coordinates are rounded to 0.01° (~1 km) before leaving the device. */
+  function forecastURL(lat, lon, model, base) {
+    return `${base || "https://api.open-meteo.com/v1/forecast"}?latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}` +
+      `&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high&forecast_days=16&timeformat=unixtime&timezone=GMT&models=${model}`;
+  }
+  /** Open-Meteo hourly JSON → { t: JD(UTC)[], total, low, mid, high } (null where the model has no data). */
+  function parseForecast(json) {
+    const j = typeof json === "string" ? JSON.parse(json) : json;
+    if (j.error) throw new Error(j.reason || "forecast error");
+    const h = j.hourly || {}, times = h.time || [];
+    const pick = (k) => { const key = Object.keys(h).find((x) => x === k || x.startsWith(k + "_") && !/_(low|mid|high)(_|$)/.test(x.slice(k.length))); return key ? h[key] : []; };
+    const v = (arr, i) => (arr[i] == null ? null : +arr[i]);
+    const total = pick("cloud_cover"), low = h.cloud_cover_low || [], mid = h.cloud_cover_mid || [], high = h.cloud_cover_high || [];
+    const out = { t: [], total: [], low: [], mid: [], high: [] };
+    times.forEach((ts, i) => {
+      out.t.push(typeof ts === "number" ? jdFromMs(ts * 1000) : jdFromMs(Date.parse(ts + (String(ts).endsWith("Z") ? "" : "Z"))));
+      out.total.push(v(total, i)); out.low.push(v(low, i)); out.mid.push(v(mid, i)); out.high.push(v(high, i));
+    });
+    if (!out.t.length || out.total.every((x) => x == null)) throw new Error("no cloud data in the response");
+    return out;
+  }
+  /** Combine per-model forecasts on the hour: mean, min, max and per-model values. */
+  function combineForecasts(models) {
+    const hours = new Map();
+    for (const m of models) m.fc.t.forEach((jd, i) => {
+      const v = m.fc.total[i]; if (v == null) return;
+      const k = Math.round(jd * 24); if (!hours.has(k)) hours.set(k, {});
+      hours.get(k)[m.model] = v;
+    });
+    const ks = [...hours.keys()].sort((a, b) => a - b);
+    return { models: models.map((m) => ({ model: m.model, label: m.label })), hours: ks.map((k) => {
+      const vals = Object.values(hours.get(k));
+      return { jd: k / 24, per: hours.get(k), mean: vals.reduce((a, b) => a + b, 0) / vals.length, min: Math.min(...vals), max: Math.max(...vals), n: vals.length };
+    }) };
+  }
+  /** Cloud summary over [j0, j1]: mean of the model-mean, worst hour, model spread. null if no data. */
+  function cloudWindow(comb, j0, j1) {
+    if (!comb) return null;
+    const hs = comb.hours.filter((h) => h.jd >= j0 - 1 / 48 && h.jd <= j1 + 1 / 48);
+    if (!hs.length) return null;
+    const mean = hs.reduce((a, h) => a + h.mean, 0) / hs.length;
+    const perModel = {};
+    for (const m of comb.models) { const v = hs.map((h) => h.per[m.model]).filter((x) => x != null); if (v.length) perModel[m.model] = v.reduce((a, b) => a + b, 0) / v.length; }
+    const pm = Object.values(perModel);
+    return { mean, worst: Math.max(...hs.map((h) => h.mean)), spread: pm.length > 1 ? Math.max(...pm) - Math.min(...pm) : 0, perModel, nModels: pm.length, hours: hs.length };
+  }
+  const cloudClass = (c) => (c == null ? "" : c < 25 ? "clear" : c < 60 ? "mixed" : "cloudy");
+
+  // ------------------------------------------------------------------ observation log
+  const logKey = (planetName, tcJD) => `${normName(planetName)}@${Math.round(tcJD * 144)}`; // 10-minute bins
+
   const Core = {
     D2R, R2D, TT_MINUS_UTC, DEFAULTS, COLUMNS, MAX_SIGMA_PAD_MIN,
     jdFromMs, msFromJd, ttFromUtc, utcFromTt, gmstDeg, lstDeg, sunPosition, moonPosition, precess, altAz, angSep, bjdToUtcJd,
     tzOffsetMs, localToUtcMs, fmtLocal, isoUTC, addDays, todayIn, mergeConfig,
     tapQuery, tapURL, parseCatalog, demoCatalog, horizonLimit, maskAt, minHorizon,
     scintPptPerMin, noisePptPerMin, transitSNR, timingValue, scoreEvent,
+    WEATHER_MODELS, forecastURL, parseForecast, combineForecasts, cloudWindow, cloudClass, logKey,
     ingressMin, SOURCE_NAMES, normName, parseSchedule, mmagToPpt, reconcile, parseEPW, slimEPW, parseTable, normPriority, parseExoClock, applyProjects, altPrediction,
     buildNight, indexOf, trackTarget, chartTrack, propagatedSigmaDays, predictTransits, planFlip, evaluate, greedySchedule, planNight, eventToJSON,
   };

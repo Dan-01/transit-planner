@@ -113,6 +113,21 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 20px}
 .tag.p-low,.tag.p-other{border-color:var(--muted);color:var(--muted)}
 .tag.p-ttv{border-color:var(--cyan);color:var(--cyan)}
 .tag.epw{border-color:var(--accent);color:var(--accent)}
+.cl{font-weight:600}.cl.clear{color:var(--good)}.cl.mixed{color:var(--warn)}.cl.cloudy{color:var(--bad)}
+body:not(.wx-on) .wx{display:none}
+.wxline{margin:4px 0 6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.wxline span:empty+.wxlink{display:none}
+button.seg{min-height:34px;padding:5px 10px;font-size:14px}
+button.seg.on{border-color:var(--good);color:var(--good);font-weight:700}
+label.chk{display:inline-flex;gap:6px;align-items:center;font-size:14px}
+.logpanel{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:10px 0}
+.logpanel input#logNote{width:100%;margin-top:8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+.tag.log-planned{border-color:var(--accent);color:var(--accent)}
+.tag.log-observed{border-color:var(--good);color:var(--good)}
+.tag.log-submitted{border-color:var(--good);color:var(--good);font-weight:700}
+.tag.log-failed{border-color:var(--muted);color:var(--muted);text-decoration:line-through}
+button.small{min-height:30px;padding:2px 9px;font-size:13px}
+#logTable td:nth-child(1),#logTable th:nth-child(1),#logTable td:nth-child(2),#logTable th:nth-child(2){text-align:left}
 .tag.sch{border-color:var(--good);color:var(--good)}
 #recTable td:nth-child(2),#recTable th:nth-child(2),#recTable td:nth-child(7),#recTable th:nth-child(7){text-align:left;white-space:normal}
 .lists{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr));gap:16px}
@@ -192,6 +207,7 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
   <button data-tab="tonight" class="active">Night plan</button>
   <button data-tab="week">Week ahead</button>
   <button data-tab="catalog">Catalogue</button>
+  <button data-tab="log">Log</button>
   <button data-tab="settings">Settings</button>
   <button data-tab="help">Help</button>
 </nav>
@@ -203,8 +219,10 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
     <div id="nightBody">
       <div class="card">
         <h2>Night <span class="spacer"></span>
+          <button id="btnWx" title="Refresh the cloud forecast (Open-Meteo: Met Office, ECMWF, DWD ICON, NOAA GFS)">☁ Clouds</button>
           <button id="btnExportJSON" title="Save the whole night's plan as JSON (for sequence generation)">Download plan (JSON)</button><button id="btnExportCSV" title="Save the ranked transits as a spreadsheet">CSV</button></h2>
         <div class="summary" id="nightSummary"></div>
+        <div class="hint wxline"><span id="wxStatus"></span> <a href="https://www.metcheck.com/" target="_blank" rel="noopener" class="wxlink" title="Cross-check by eye">Metcheck ↗</a></div>
         <canvas id="ganttCanvas" height="260"></canvas>
         <div class="legend" id="ganttLegend"><span><i class="lg-base"></i>baseline</span><span><i class="lg-tr"></i>transit</span><span><i class="lg-unc"></i>timing uncertainty</span><span><i class="lg-plan"></i>in suggested plan</span><span><i class="lg-flip">▲</i>meridian flip</span><span><i class="lg-moon"></i>Moon up</span><span><i class="lg-now"></i>now</span><span class="muted">· click a bar or row for details</span></div>
       </div>
@@ -214,7 +232,7 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
             <select id="showFilter" title="Which transits to show" aria-label="Show"><option value="wanted">Projects' targets</option><option value="scheduled">In ExoClock's schedule</option><option value="exoclock">ExoClock targets only</option><option value="all">All transiting planets</option></select></h2>
           <div class="tip" id="listsTip" style="display:none"><span>Load the <b>ExoClock</b> and <b>Exoplanet Watch</b> target lists so the plan favours transits the projects actually want.</span><button data-go="catalog">Load target lists</button></div>
           <div class="tablewrap"><table id="rankTable">
-            <thead><tr><th title="Rank by score">#</th><th>Planet</th><th title="ExoClock priority · Sched = this transit is in your ExoClock schedule · EPW n = Exoplanet Watch observations so far">Wanted by</th><th class="opt" title="Host star V magnitude (brighter = lower)">V</th><th class="opt" title="Transit depth, parts per thousand">Depth</th><th title="Start and end of the transit, local time">Ingress–Egress</th><th class="opt2" title="1σ uncertainty of the predicted mid-transit, minutes">±Tc</th><th class="opt2" title="Staleness = ±Tc ÷ duration. Above 0.083 (1/12) ExoClock wants it re-timed – higher means your observation is worth more">Stale</th><th class="opt2" title="Predicted transit signal-to-noise for your rig">SNR</th><th class="opt2" title="Lowest altitude during the observation">Min alt</th><th title="▲ meridian flip in a baseline · ▲ mid = flip during the flat bottom of the transit">Flip</th><th title="Overall value of observing this transit (higher is better)">Score</th></tr></thead>
+            <thead><tr><th title="Rank by score">#</th><th>Planet</th><th title="ExoClock priority · Sched = this transit is in your ExoClock schedule · EPW n = Exoplanet Watch observations so far">Wanted by</th><th class="opt" title="Host star V magnitude (brighter = lower)">V</th><th class="opt" title="Transit depth, parts per thousand">Depth</th><th title="Start and end of the transit, local time">Ingress–Egress</th><th class="opt2" title="1σ uncertainty of the predicted mid-transit, minutes">±Tc</th><th class="opt2" title="Staleness = ±Tc ÷ duration. Above 0.083 (1/12) ExoClock wants it re-timed – higher means your observation is worth more">Stale</th><th class="opt2" title="Predicted transit signal-to-noise for your rig">SNR</th><th class="opt2" title="Lowest altitude during the observation">Min alt</th><th class="wx" title="Forecast cloud cover over the observing window – mean of the models (Met Office, ECMWF, DWD ICON, NOAA GFS). ± = the models disagree by 30 points or more">Cloud</th><th title="▲ meridian flip in a baseline · ▲ mid = flip during the flat bottom of the transit">Flip</th><th title="Overall value of observing this transit (higher is better)">Score</th></tr></thead>
             <tbody></tbody></table></div>
           <div class="hint" id="rejectNote" style="margin-top:8px"></div>
         </div>
@@ -235,10 +253,12 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
       <h2>Week ahead <span class="spacer"></span>
         <select id="weekFilter" title="Which transits to plan – the same setting as the Night plan's filter" aria-label="Show"><option value="wanted">Projects' targets</option><option value="scheduled">In ExoClock's schedule</option><option value="exoclock">ExoClock targets only</option><option value="all">All transiting planets</option></select>
         <select id="weekNights"><option value="7">7 nights</option><option value="14">14 nights</option></select>
+        <button id="btnWxWeek" title="Refresh the cloud forecast">☁ Clouds</button>
         <button class="primary" id="btnWeek">Plan</button></h2>
-      <div class="hint">Each night starting from the date in the header. Compare with the weather forecast, then click a night to open its plan. ★ = most valuable night.</div>
+      <div class="hint">Each night starting from the date in the header; click a night to open its plan. ★ = most valuable night – with the cloud forecast on, ranked by <b>expected value</b> (each planned transit's score × the chance its window is clear).</div>
+      <div class="hint wxline"><span id="wxStatusWeek"></span> <a href="https://www.metcheck.com/" target="_blank" rel="noopener" class="wxlink" title="Cross-check by eye">Metcheck ↗</a></div>
       <div class="progress" id="weekProg"><div></div></div>
-      <div class="tablewrap"><table id="weekTable"><thead><tr><th>Night</th><th title="Hours with the Sun below your darkness limit">Dark hours</th><th title="Moon illumination at midnight">Moon</th><th title="Observable transits that pass your filters">Transits</th><th>Best target</th><th>Best score</th><th title="Start time and planet of each transit in the suggested plan">Suggested plan</th><th title="Sum of the scores in the suggested plan">Plan value</th><th></th></tr></thead><tbody><tr><td colspan="9" class="empty" style="text-align:center">Press <b>Plan</b> to compare the coming nights.</td></tr></tbody></table></div>
+      <div class="tablewrap"><table id="weekTable"><thead><tr><th>Night</th><th title="Hours with the Sun below your darkness limit">Dark hours</th><th title="Moon illumination at midnight">Moon</th><th title="Observable transits that pass your filters">Transits</th><th>Best target</th><th>Best score</th><th title="Start time and planet of each transit in the suggested plan">Suggested plan</th><th class="wx" title="Forecast cloud cover over the dark hours – mean of the models">Cloud</th><th title="Sum of the scores in the suggested plan. With the cloud forecast: expected value (scores × chance of clear sky), then 'of' the cloud-free value">Plan value</th><th></th></tr></thead><tbody><tr><td colspan="10" class="empty" style="text-align:center">Press <b>Plan</b> to compare the coming nights.</td></tr></tbody></table></div>
     </div>
   </section>
 
@@ -300,6 +320,17 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
     </div>
   </section>
 
+  <section id="tab-log">
+    <div class="card">
+      <h2>Observation log <span class="spacer"></span>
+        <button id="btnLogImport" title="Merge a log exported from this app (another browser or a backup)">Import…</button><input type="file" id="fileLog" accept=".json,application/json" hidden>
+        <button id="btnLogCSV">CSV</button><button id="btnLogJSON" title="Back up the log (re-import with Import…)">Export</button></h2>
+      <div class="summary" id="logSummary"></div>
+      <div class="hint" style="margin:6px 0 10px">Mark transits on the Night plan (select a transit → <b>Log</b>). Saved in this browser only – export it to back it up or move it to another computer. Click a row to open that night.</div>
+      <div class="tablewrap"><table id="logTable"><thead><tr><th>Night</th><th>Planet</th><th>Mid-transit</th><th>Status</th><th>AAVSO</th><th>ExoClock</th><th>Note</th><th></th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
   <section id="tab-settings">
     <div class="card">
       <h2>Settings <span class="spacer"></span><button id="btnNinaImport">Import site, horizon &amp; flip from NINA</button><button class="primary" id="btnSave" title="Save settings (Enter)">Save</button></h2>
@@ -329,10 +360,14 @@ button.dirty{box-shadow:0 0 0 3px var(--warn)}
         <li><b>Ephemeris</b> – once lists are loaded, predictions use ExoClock's ephemeris, then Exoplanet Watch's, then the NASA Archive's. The detail panel shows every source's prediction and flags disagreements.</li>
         <li><b>Flip</b> – ▲ the meridian flip falls in a baseline. <b>▲ mid</b> it falls in the flat bottom of the transit (between 2nd and 3rd contact, with your margin and the timing uncertainty allowed for). Each half then still has its own baseline and one contact, so the mid-time is recoverable if you <b>normalise the two halves separately before fitting</b>. Flips that could land in ingress/egress, in grazing transits, or where the impact parameter is unknown are left out. NINA chooses the exact flip moment, so the whole span from “flip from” to “must flip by” (plus the flip itself) must be safe.</li>
       </ul>
+      <h3>Cloud forecast</h3>
+      <p>Off by default. When you turn it on (Settings → Cloud forecast), the app asks <b>Open-Meteo</b> for hourly cloud cover from four models – the <b>Met Office</b> (2 km UK model for the first two days), <b>ECMWF</b>, <b>DWD ICON</b> and <b>NOAA GFS</b> – sending your site rounded to about 1 km. It shows their mean, flags windows where they disagree (±), greys cloudy hours on the timeline and chart, and ranks the Week ahead by expected value. Forecasts are refreshed hourly when you use the app; cloud forecasts beyond 3–4 days are rough. Metcheck is linked for a visual cross-check. (Astrospheric's data only covers North America, so it can't be used for the UK.)</p>
+      <h3>Observation log</h3>
+      <p>Select a transit and mark it <b>Planned</b>, <b>Observed</b>, <b>Submitted</b> (tick AAVSO / ExoClock) or <b>Failed</b>, with a note. The plan then shows the status and warns when you've logged the same planet recently. The <b>Log</b> tab lists everything, with export/import for backups.</p>
       <h3>NINA</h3>
       <p>Needs the <b>Advanced API</b> plugin with its API enabled (default port 1888). The hosted version may ask permission to reach devices on your local network; allow it. If that's blocked, open the downloaded single-file version instead. <i>Frame in NINA</i> needs the Framing Assistant opened once in the session.</p>
       <h3>Keyboard</h3>
-      <p><kbd>←</kbd>/<kbd>→</kbd> previous/next night · <kbd>T</kbd> tonight · <kbd>↑</kbd>/<kbd>↓</kbd> move through transits · <kbd>F</kbd> frame the selected transit in NINA · <kbd>N</kbd> night mode · <kbd>1</kbd>–<kbd>5</kbd> switch tabs</p>
+      <p><kbd>←</kbd>/<kbd>→</kbd> previous/next night · <kbd>T</kbd> tonight · <kbd>↑</kbd>/<kbd>↓</kbd> move through transits · <kbd>F</kbd> frame the selected transit in NINA · <kbd>N</kbd> night mode · <kbd>1</kbd>–<kbd>6</kbd> switch tabs</p>
     </div>
   </section>
   <footer>Transit Planner __APP_VERSION__ · data: NASA Exoplanet Archive, ExoClock, Exoplanet Watch · everything runs in your browser</footer>

@@ -14,6 +14,14 @@ A browser-based planner for **exoplanet transit-timing observations** (NASA Exop
   * send a target to the Framing Assistant
   * slew and centre
   * set the target of the loaded sequence
+* **Cloud forecast (optional, off by default):** hourly cloud cover from four models via Open-Meteo: the Met Office (its 2 km UK model for the first two days), ECMWF, DWD ICON and NOAA GFS.
+  * Shows the models' mean cloud for each transit window and for the night, and flags windows where the models disagree.
+  * Greys out cloudy hours on the timeline and altitude chart.
+  * Ranks the Week ahead by *expected value*: each planned transit's score × the chance its window is clear.
+  * Turning it on sends your site, rounded to about 1 km, to Open-Meteo. Metcheck is linked for checking by eye.
+* **Observation log:** mark each transit *planned*, *observed*, *submitted* (AAVSO / ExoClock) or *failed*, with a note.
+  * The plan shows each transit's status and warns when you've logged the same planet recently.
+  * The **Log** tab totals your contributions and exports or imports the log as a backup.
 * **Exports:** the night plan as JSON (input for the next phase, sequence generation) or CSV.
 * **Catalogue:** the NASA Exoplanet Archive, downloaded directly, from a mirror this repo refreshes weekly, or by CSV import. It's cached on the device.
 * **ExoClock's scheduler:** import the CSV from the [ExoWorlds Spies scheduler](https://www.exoworldsspies.com/en/scheduler/), which ExoClock recommends. It lists ExoClock's wanted transits for your site, with each planet's priority and the minimum aperture it needs. The night plan then checks every scheduled transit against your rig:
@@ -29,7 +37,7 @@ A browser-based planner for **exoplanet transit-timing observations** (NASA Exop
   * Each transit is weighted by its ExoClock priority (Alert ×2, High ×1.5, Medium ×1, Low ×0.6).
   * Predictions use ExoClock's ephemeris first, then Exoplanet Watch's, then NASA's.
   * Every transit shows the other sources' predictions, so disagreements stand out.
-* Red night theme, keyboard shortcuts (← → nights, T tonight, ↑ ↓ transits, F frame in NINA, N night mode, 1–5 tabs), demo mode, works offline once installed.
+* Red night theme, keyboard shortcuts (← → nights, T tonight, ↑ ↓ transits, F frame in NINA, N night mode, 1–6 tabs), demo mode, works offline once installed.
 
 Everything runs locally in the browser.
 

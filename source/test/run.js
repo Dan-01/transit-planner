@@ -173,4 +173,27 @@ ok(q.planets[0] && q.planets[0].name === 'WASP-1, b', 'quoted CSV fields');
   ok(off.events.length === 0, 'setting off → mid-transit flips rejected');
 }
 
+// ---------------------------------------------------------------- cloud forecast + log key
+{
+  const FX = path.join(__dirname, 'fixtures');
+  const a = C.parseForecast(fs.readFileSync(path.join(FX, 'openmeteo_a.json'), 'utf8')), b = C.parseForecast(fs.readFileSync(path.join(FX, 'openmeteo_b.json'), 'utf8'));
+  ok(a.t.length === 384 && C.isoUTC(a.t[0]) === '2026-12-05T00:00:00Z', 'Open-Meteo unixtime hourly response parsed');
+  const iso = C.parseForecast({ hourly: { time: ['2026-12-05T00:00', '2026-12-05T01:00'], cloud_cover: [10, 20] } });
+  ok(C.isoUTC(iso.t[1]) === '2026-12-05T01:00:00Z', 'ISO times (timezone GMT) parsed as UTC');
+  const sfx = C.parseForecast({ hourly: { time: [1, 2], cloud_cover_ukmo_seamless: [30, 40], cloud_cover_low_ukmo_seamless: [1, 1] } });
+  ok(sfx.total[1] === 40, 'model-suffixed keys tolerated');
+  let threw = false; try { C.parseForecast({ error: true, reason: 'Cannot initialize model' }); } catch (e) { threw = /initialize/.test(e.message); }
+  ok(threw, 'API error reason surfaced');
+  const comb = C.combineForecasts([{ model: 'ukmo_seamless', label: 'Met Office', fc: a }, { model: 'ecmwf_ifs025', label: 'ECMWF', fc: b }]);
+  const j0 = C.jdFromMs(Date.UTC(2026, 11, 5, 19)), j1 = C.jdFromMs(Date.UTC(2026, 11, 5, 22));
+  const w = C.cloudWindow(comb, j0, j1);
+  ok(w && w.nModels === 2 && Math.abs(w.perModel.ukmo_seamless - 25) < 1e-9 && Math.abs(w.perModel.ecmwf_ifs025 - 65) < 1e-9 && Math.abs(w.mean - 45) < 1e-9 && Math.abs(w.spread - 40) < 1e-9, `window stats: mean ${w && w.mean}%, spread ${w && w.spread}`);
+  ok(C.cloudWindow(comb, C.jdFromMs(Date.UTC(2027, 0, 10)), C.jdFromMs(Date.UTC(2027, 0, 11))) === null, 'beyond the forecast → null');
+  ok(C.cloudClass(10) === 'clear' && C.cloudClass(40) === 'mixed' && C.cloudClass(80) === 'cloudy', 'cloud classes');
+  const u = C.forecastURL(51.64123, -0.34972, 'ukmo_seamless');
+  ok(/latitude=51\.64&longitude=-0\.35&/.test(u) && /models=ukmo_seamless/.test(u) && /timeformat=unixtime/.test(u), 'site rounded to 0.01° in the request');
+  const tc = C.jdFromMs(Date.UTC(2026, 11, 5, 21, 49));
+  ok(C.logKey('WASP-12 b', tc) === C.logKey('WASP-12b', tc + 2 / 1440) && C.logKey('WASP-12 b', tc) !== C.logKey('WASP-12 b', tc + 1.09), 'log key: same transit across name styles and small time shifts, different transits differ');
+}
+
 process.exit(fail ? 1 : 0);

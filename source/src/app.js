@@ -9,12 +9,14 @@ const App = (() => {
   };
   const browserTZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/London"; } catch { return "Europe/London"; } })();
   const APP_DEFAULTS = { ninaHost: "localhost", ninaPort: 1888, seqIndex: 0, mirrorURL: "https://dan-01.github.io/transit-planner/catalog.csv",
+    weather: false, weatherBase: "https://api.open-meteo.com/v1/forecast",
     epwURL: "https://epw.ipac.caltech.edu/results/datasets/exoplanet_watch_results.json", epwMirrorURL: "https://dan-01.github.io/transit-planner/epw.json" };
   const EC_PRIORITY_LABEL = { alert: "ALERT", high: "High", medium: "Medium", low: "Low", ttv: "TTVs", other: "Target" };
 
   const S = {
     cfg: Core.mergeConfig(Core.mergeConfig(Core.DEFAULTS, { site: { timezone: browserTZ } }), store.get("cfg", {})),
     app: Object.assign({}, APP_DEFAULTS, store.get("app", {})),
+    forecast: store.get("forecast", null), comb: null, log: store.get("log", []),
     planets: [], basePlanets: [], catMeta: store.get("catMeta", null), demo: false,
     lists: { exoclock: store.get("list.exoclock", null), epw: store.get("list.epw", null), schedule: store.get("list.schedule", null) }, listStats: null,
     date: null, plan: null, sel: null, nina: { mode: null, version: "" }, weekCache: new Map(), ganttHits: [],
@@ -185,13 +187,109 @@ const App = (() => {
   function replan() {
     S.sel = null;
     if (!siteReady() || !S.planets.length) { S.plan = null; renderNight(); return; }
-    S.plan = Core.planNight(S.planets, S.date, S.cfg);
+    S.plan = annotateClouds(Core.planNight(S.planets, S.date, S.cfg));
     S.sel = S.plan.schedule[0] || S.plan.events[0] || null;
     renderNight();
   }
   function setDate(d) { S.date = d; $("nightDate").value = d; replan(); }
 
   // ------------------------------------------------------------------ night view
+  // ------------------------------------------------------------------ cloud forecast
+  function rebuildComb() {
+    const f = S.forecast;
+    S.comb = S.app.weather && f && f.models && f.models.length && siteReady() && f.lat === +S.cfg.site.latitude.toFixed(2) && f.lon === +S.cfg.site.longitude.toFixed(2)
+      ? Core.combineForecasts(f.models) : null;
+  }
+  async function fetchWeather(force) {
+    if (!S.app.weather || !siteReady()) return;
+    const lat = +S.cfg.site.latitude.toFixed(2), lon = +S.cfg.site.longitude.toFixed(2), f = S.forecast;
+    if (!force && f && f.lat === lat && f.lon === lon && Date.now() - f.fetched < 3600e3) { rebuildComb(); return; }
+    setWxStatus("Updating cloud forecast…");
+    const got = await Promise.all(Core.WEATHER_MODELS.map(async ([model, label]) => {
+      try {
+        const r = await fetch(Core.forecastURL(lat, lon, model, S.app.weatherBase), { cache: "no-store" });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return { model, label, fc: Core.parseForecast(await r.text()) };
+      } catch (e) { return { model, label, error: e.message }; }
+    }));
+    const ok = got.filter((g) => g.fc), bad = got.filter((g) => !g.fc);
+    if (!ok.length) { setWxStatus(""); toast(`Couldn't get the cloud forecast (${esc(bad.map((b) => `${b.label}: ${b.error}`).join("; "))}).`, 9000); return; }
+    S.forecast = { fetched: Date.now(), lat, lon, models: ok, failed: bad.map((b) => b.label) };
+    if (!store.set("forecast", S.forecast)) { /* too big to cache – keep in memory */ }
+    rebuildComb(); S.weekCache.clear(); replan();
+    if ($("tab-week").classList.contains("active")) planWeek();
+  }
+  function wxSummary() {
+    if (!S.app.weather) return "";
+    if (!S.comb) return "Cloud forecast: not loaded";
+    const age = Math.round((Date.now() - S.forecast.fetched) / 60000);
+    return `Clouds: ${S.comb.models.map((m) => m.label).join(", ")} via Open-Meteo · updated ${age < 60 ? age + " min" : Math.round(age / 60) + " h"} ago${S.forecast.failed && S.forecast.failed.length ? ` · unavailable: ${S.forecast.failed.join(", ")}` : ""}`;
+  }
+  function setWxStatus(text) { for (const id of ["wxStatus", "wxStatusWeek"]) { const el = $(id); if (el) el.textContent = text || wxSummary(); } }
+  /** Attach cloud summaries to a plan's events and night (needs S.comb). */
+  function annotateClouds(P) {
+    if (!P) return P;
+    for (const e of P.events) e.cloud = S.comb ? Core.cloudWindow(S.comb, e.obsStart, e.obsEnd) : null;
+    P.nightCloud = S.comb && P.night.darkStart ? Core.cloudWindow(S.comb, P.night.darkStart, P.night.darkEnd) : null;
+    return P;
+  }
+  const cloudCell = (c) => (c == null ? '<span class="muted">–</span>' : `<span class="cl ${Core.cloudClass(c.mean)}" title="${esc(cloudTitle(c))}">${Math.round(c.mean)}%${c.spread >= 30 ? " ±" : ""}</span>`);
+  function cloudTitle(c) {
+    const per = Object.entries(c.perModel).map(([m, v]) => `${(Core.WEATHER_MODELS.find((x) => x[0] === m) || [m, m])[1]} ${Math.round(v)}%`).join(", ");
+    return `Mean cloud over the window ${Math.round(c.mean)}% (worst hour ${Math.round(c.worst)}%). ${per}.${c.spread >= 30 ? " Models disagree by " + Math.round(c.spread) + " points – uncertain." : ""}`;
+  }
+
+  // ------------------------------------------------------------------ observation log
+  const LOG_STATUS = { planned: "Planned", observed: "Observed", submitted: "Submitted", failed: "Failed / clouded out" };
+  const logFor = (e) => S.log.find((x) => x.key === Core.logKey(e.planet.name, e.pred.tc));
+  function logSet(e, patch) {
+    const key = Core.logKey(e.planet.name, e.pred.tc);
+    let it = S.log.find((x) => x.key === key);
+    if (!it) { it = { key, planet: e.planet.name, tc: Core.isoUTC(e.pred.tc), night: S.date, status: null, aavso: false, exoclock: false, note: "", created: Date.now() }; S.log.push(it); }
+    Object.assign(it, patch, { updated: Date.now() });
+    if (patch.aavso || patch.exoclock) it.status = "submitted";
+    if (!it.status && !it.note && !it.aavso && !it.exoclock) S.log = S.log.filter((x) => x !== it);
+    store.set("log", S.log);
+  }
+  /** Most recent observed/submitted transit of this planet other than `tcJD`, in days. */
+  function lastObservedDays(p, tcJD) {
+    const k = Core.normName(p.name), own = Core.logKey(p.name, tcJD);
+    const ts = S.log.filter((x) => (x.status === "observed" || x.status === "submitted") && Core.normName(x.planet) === k && x.key !== own).map((x) => Date.parse(x.tc));
+    if (!ts.length) return null;
+    return Math.round((Core.msFromJd(tcJD) - Math.max(...ts)) / 864e5);
+  }
+  function logTag(e) {
+    const it = logFor(e), d = lastObservedDays(e.planet, e.pred.tc);
+    let h = it && it.status ? `<span class="tag log-${it.status}" title="Observation log">${{ planned: "planned", observed: "observed", submitted: "submitted ✓", failed: "failed" }[it.status]}</span> ` : "";
+    if (d != null && Math.abs(d) <= 60) h += `<span class="tag" title="You logged another transit of this planet ${Math.abs(d)} days ${d >= 0 ? "before" : "after"} this one">obs ${Math.abs(d)} d ${d >= 0 ? "ago" : "later"}</span>`;
+    return h;
+  }
+  function renderLog() {
+    const L = [...S.log].sort((a, b) => Date.parse(b.tc) - Date.parse(a.tc));
+    const n = (st) => S.log.filter((x) => x.status === st).length;
+    $("logSummary").innerHTML = `<span><b>${n("observed") + n("submitted")}</b> transit${n("observed") + n("submitted") === 1 ? "" : "s"} observed</span><span><b>${S.log.filter((x) => x.aavso).length}</b> submitted to AAVSO</span><span><b>${S.log.filter((x) => x.exoclock).length}</b> to ExoClock</span><span><b>${n("planned")}</b> planned</span><span><b>${n("failed")}</b> failed / clouded out</span><span><b>${new Set(S.log.filter((x) => x.status === "observed" || x.status === "submitted").map((x) => Core.normName(x.planet))).size}</b> different planets</span>`;
+    $("logTable").querySelector("tbody").innerHTML = L.map((x, i) => `<tr data-k="${esc(x.key)}"><td>${esc(nightLabel(x.night))}</td><td>${esc(x.planet)}</td><td>${Core.fmtLocal(Core.jdFromMs(Date.parse(x.tc)), tz(), true)}</td><td>${x.status ? `<span class="tag log-${x.status}">${LOG_STATUS[x.status]}</span>` : "–"}</td><td>${x.aavso ? "✓" : ""}</td><td>${x.exoclock ? "✓" : ""}</td><td style="text-align:left;white-space:normal">${esc(x.note || "")}</td><td><button class="small" data-del="${esc(x.key)}" title="Delete this entry">✕</button></td></tr>`).join("")
+      || `<tr><td colspan="8" class="empty" style="text-align:center;white-space:normal">Nothing logged yet. On the <button data-go="tonight">Night plan</button>, select a transit and mark it <b>Planned</b>, <b>Observed</b> or <b>Submitted</b>.</td></tr>`;
+  }
+  function logCSV() {
+    const cols = ["night", "planet", "tc", "status", "aavso", "exoclock", "note"];
+    return [cols.join(","), ...S.log.map((x) => cols.map((c) => { const v = x[c] ?? ""; return /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v; }).join(","))].join("\n");
+  }
+  function importLog(text) {
+    try {
+      const j = JSON.parse(text), items = Array.isArray(j) ? j : j.log;
+      if (!Array.isArray(items)) throw new Error("not a Transit Planner log file");
+      let added = 0, updated = 0;
+      for (const it of items) {
+        if (!it.key || !it.planet || !it.tc) continue;
+        const cur = S.log.find((x) => x.key === it.key);
+        if (!cur) { S.log.push(it); added++; } else if ((it.updated || 0) > (cur.updated || 0)) { Object.assign(cur, it); updated++; }
+      }
+      store.set("log", S.log); renderLog(); if (S.plan) renderNight();
+      toast(`Log imported: ${added} new, ${updated} updated.`);
+    } catch (e) { toast(`Log import: ${esc(e.message)}`, 7000); }
+  }
+
   function renderSetup() {
     const site = siteReady(), cat = S.planets.length > 0, lists = listsLoaded();
     const need = !site || !cat;
@@ -215,12 +313,14 @@ const App = (() => {
     const darkH = n.darkStart ? ((n.darkEnd - n.darkStart) * 24).toFixed(1) : 0;
     const planVal = P.schedule.reduce((a, e) => a + e.score, 0);
     $("nightSummary").innerHTML = n.darkStart
-      ? `<span>Night of <b>${nightLabel(S.date)}</b></span><span>Dark <b>${hm(n.darkStart)}–${hm(n.darkEnd)}</b> (${darkH} h, Sun &lt; ${S.cfg.night.sun_max_altitude_deg}°)</span><span>Moon <b>${Math.round(moonMid * 100)}%</b></span><span><b>${P.events.length}</b> observable transits</span><span>Suggested plan: <b>${P.schedule.length}</b> target${P.schedule.length === 1 ? "" : "s"}, value <b>${planVal.toFixed(0)}</b></span>`
+      ? `<span>Night of <b>${nightLabel(S.date)}</b></span><span>Dark <b>${hm(n.darkStart)}–${hm(n.darkEnd)}</b> (${darkH} h, Sun &lt; ${S.cfg.night.sun_max_altitude_deg}°)</span><span>Moon <b>${Math.round(moonMid * 100)}%</b></span><span><b>${P.events.length}</b> observable transits</span><span>Suggested plan: <b>${P.schedule.length}</b> target${P.schedule.length === 1 ? "" : "s"}, value <b>${planVal.toFixed(0)}</b></span>${P.nightCloud ? `<span>Cloud (dark hours) ${cloudCell(P.nightCloud)}</span>` : S.app.weather && S.comb ? '<span class="muted">Cloud: beyond the forecast</span>' : ""}`
       : `<span>Night of <b>${nightLabel(S.date)}</b></span><span class="warn">No darkness tonight (Sun never below ${S.cfg.night.sun_max_altitude_deg}°).</span>`;
     const tb = $("rankTable").querySelector("tbody"); const planSet = new Set(P.schedule);
-    tb.innerHTML = P.events.slice(0, 60).map((e, i) => `<tr data-i="${i}" class="${e === S.sel ? "sel" : ""}"><td>${i + 1}</td><td>${esc(e.planet.name)} ${planSet.has(e) ? '<span class="tag plan">plan</span>' : ""}</td><td style="text-align:left">${badges(e.planet, e)}</td><td class="opt">${e.planet.vmag.toFixed(1)}</td><td class="opt">${e.planet.depthPpt.toFixed(1)}</td><td>${hm(e.pred.ingress)}–${hm(e.pred.egress)}</td><td class="opt2">${e.pred.fromSchedule ? "–" : e.pred.sigmaMin.toFixed(1)}</td><td class="opt2">${e.pred.fromSchedule ? "–" : e.pred.staleness.toFixed(3)}</td><td class="opt2">${e.snr.toFixed(0)}</td><td class="opt2">${e.minAlt.toFixed(0)}°</td><td>${e.flip.status === "in_baseline" ? '<span class="tag flip" title="Meridian flip in a baseline">▲</span>' : e.flip.status === "in_transit" ? '<span class="tag flip mid" title="Meridian flip during the flat bottom of the transit – reduce the halves separately">▲ mid</span>' : ""}</td><td><b>${e.score.toFixed(1)}</b></td></tr>`).join("")
-      || `<tr><td colspan="12" class="empty" style="text-align:center;white-space:normal">No transits pass your constraints tonight${S.cfg.projects.show !== "all" && listsLoaded() ? ` with the current filter.<br><button data-filter="all">Show all transiting planets</button>` : "."} Try another night (<kbd>←</kbd> <kbd>→</kbd>) or the <button data-go="week">Week ahead</button></td></tr>`;
+    tb.innerHTML = P.events.slice(0, 60).map((e, i) => `<tr data-i="${i}" class="${e === S.sel ? "sel" : ""}"><td>${i + 1}</td><td>${esc(e.planet.name)} ${planSet.has(e) ? '<span class="tag plan">plan</span>' : ""} ${logTag(e)}</td><td style="text-align:left">${badges(e.planet, e)}</td><td class="opt">${e.planet.vmag.toFixed(1)}</td><td class="opt">${e.planet.depthPpt.toFixed(1)}</td><td>${hm(e.pred.ingress)}–${hm(e.pred.egress)}</td><td class="opt2">${e.pred.fromSchedule ? "–" : e.pred.sigmaMin.toFixed(1)}</td><td class="opt2">${e.pred.fromSchedule ? "–" : e.pred.staleness.toFixed(3)}</td><td class="opt2">${e.snr.toFixed(0)}</td><td class="opt2">${e.minAlt.toFixed(0)}°</td><td class="wx">${cloudCell(e.cloud)}</td><td>${e.flip.status === "in_baseline" ? '<span class="tag flip" title="Meridian flip in a baseline">▲</span>' : e.flip.status === "in_transit" ? '<span class="tag flip mid" title="Meridian flip during the flat bottom of the transit – reduce the halves separately">▲ mid</span>' : ""}</td><td><b>${e.score.toFixed(1)}</b></td></tr>`).join("")
+      || `<tr><td colspan="13" class="empty" style="text-align:center;white-space:normal">No transits pass your constraints tonight${S.cfg.projects.show !== "all" && listsLoaded() ? ` with the current filter.<br><button data-filter="all">Show all transiting planets</button>` : "."} Try another night (<kbd>←</kbd> <kbd>→</kbd>) or the <button data-go="week">Week ahead</button></td></tr>`;
     $("rankNote").textContent = P.events.length > 60 ? `top 60 of ${P.events.length}` : "";
+    document.body.classList.toggle("wx-on", !!S.comb);
+    setWxStatus();
     $("listsTip").style.display = listsLoaded() || S.demo ? "none" : "flex";
     const rj = Object.entries(P.rejected).sort((a, b) => b[1] - a[1]);
     $("rejectNote").innerHTML = rj.length ? "<b>Left out:</b> " + rj.map(([k, v]) => `${esc(k)} ${v}`).join(" · ") : "";
@@ -255,6 +355,18 @@ const App = (() => {
       g.fillRect(x(n.jd[i]), top, x(n.jd[i + 1]) - x(n.jd[i]) + 0.5, bottom - top);
     }
   }
+  /** Grey veil over each forecast hour, opacity proportional to the model-mean cloud cover. */
+  function shadeClouds(g, x, top, bottom, j0, j1) {
+    if (!S.comb) return;
+    const night = document.documentElement.classList.contains("night");
+    g.fillStyle = night ? "#3a0000" : "#9aa3b5";
+    for (const h of S.comb.hours) {
+      if (h.jd + 1 / 24 < j0 || h.jd > j1 || h.mean < 5) continue;
+      g.globalAlpha = (h.mean / 100) * (night ? 0.6 : 0.32);
+      g.fillRect(x(Math.max(j0, h.jd - 1 / 48)), top, x(Math.min(j1, h.jd + 1 / 48)) - x(Math.max(j0, h.jd - 1 / 48)), bottom - top);
+    }
+    g.globalAlpha = 1;
+  }
   function hourTicks(g, x, j0, j1, top, bottom, labelY) {
     g.strokeStyle = css("--line"); g.fillStyle = css("--muted"); g.font = "12px Segoe UI, system-ui, sans-serif"; g.textAlign = "center";
     const startMs = Math.ceil(Core.msFromJd(j0) / 3600000) * 3600000;
@@ -277,6 +389,7 @@ const App = (() => {
     const L = w < 600 ? 110 : 150, R = 12, top = 22, bottom = h - 6;
     const j0 = n.darkStart - 1 / 24, j1 = n.darkEnd + 1 / 24, x = (jd) => L + ((jd - j0) / (j1 - j0)) * (w - L - R);
     shadeNight(g, n, x, top, bottom, j0, j1);
+    shadeClouds(g, x, top, bottom, j0, j1);
     // Moon-up strip
     g.fillStyle = css("--yellow"); g.globalAlpha = 0.35;
     for (let i = 0; i < n.n - 1; i++) if (n.moonAlt[i] > 0 && n.jd[i] >= j0 && n.jd[i] <= j1) g.fillRect(x(n.jd[i]), top, x(n.jd[i + 1]) - x(n.jd[i]) + 0.5, 3);
@@ -314,6 +427,7 @@ const App = (() => {
     const j0 = n.darkStart - 1 / 24, j1 = n.darkEnd + 1 / 24;
     const x = (jd) => L + ((jd - j0) / (j1 - j0)) * (w - L - R), y = (alt) => bottom - (Math.max(0, alt) / 90) * (bottom - top);
     shadeNight(g, n, x, top, bottom, j0, j1);
+    shadeClouds(g, x, top, bottom, j0, j1);
     const nm = isNight();
     g.fillStyle = css("--accent"); g.globalAlpha = nm ? 0.1 : 0.18; g.fillRect(x(e.obsStart), top, x(e.obsEnd) - x(e.obsStart), bottom - top);
     g.globalAlpha = nm ? 0.2 : 0.35; g.fillRect(x(e.pred.ingress), top, x(e.pred.egress) - x(e.pred.ingress), bottom - top); g.globalAlpha = 1;
@@ -365,7 +479,9 @@ const App = (() => {
         <div><b>${e.minAlt.toFixed(0)}°</b><span>lowest altitude</span></div>
         <div><b>${e.moonUp ? e.moonSep.toFixed(0) + "°" : "Moon down"}</b><span>Moon separation</span></div>
         <div><b>${e.flip.status === "none" ? "none" : `${hm(e.flip.flip)}–${hm(e.flip.flipLatest + S.cfg.mount.flip_duration_min / 1440)}`}</b><span>meridian flip${e.flip.status === "in_transit" ? " (mid-transit)" : ""}</span></div>
+        ${S.app.weather ? `<div title="${e.cloud ? esc(cloudTitle(e.cloud)) : "No forecast for this window yet"}"><b>${e.cloud ? `<span class="cl ${Core.cloudClass(e.cloud.mean)}">${Math.round(e.cloud.mean)}%</span>${e.cloud.nModels > 1 ? ` <small>±${Math.round(e.cloud.spread / 2)}</small>` : ""}` : "–"}</b><span>cloud (${e.cloud ? e.cloud.nModels + " model" + (e.cloud.nModels === 1 ? "" : "s") : "no forecast"})</span></div>` : ""}
       </div>
+      ${logPanel(e)}
       ${e.warnings.length ? `<ul class="warns">${e.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
       <canvas id="altCanvas" height="280" role="img" aria-label="Altitude of ${esc(p.name)} through the night"></canvas>
       ${predTable(e)}
@@ -373,11 +489,28 @@ const App = (() => {
         <a href="https://exoplanetarchive.ipac.caltech.edu/overview/${encodeURIComponent(p.host || p.name)}" target="_blank" rel="noopener">Archive page ↗</a>
       </div>
       <div class="hint" style="margin-top:8px">${pr.fromSchedule ? "Times from the ExoClock scheduler" : `Epoch ${pr.epoch} from the ${Core.SOURCE_NAMES[p.ephemSource || "nasa"]} reference`} · duration ${pr.durMin.toFixed(0)} min · noise ${e.noise.toFixed(2)} ppt/min</div>`;
+    wireLogPanel(e);
     $("btnFrame").onclick = () => ninaFrame(e, false);
     $("btnSlew").onclick = () => ninaFrame(e, true);
     $("btnSeqTarget").onclick = () => ninaSetTarget(e);
     $("btnCopy").onclick = () => { navigator.clipboard?.writeText(`${p.name}\t${p.ra.toFixed(5)}\t${p.dec.toFixed(5)}`).then(() => toast("Copied name, RA and Dec (degrees, J2000).")).catch(() => toast("Clipboard not available.")); };
     requestAnimationFrame(() => drawAltChart(e));
+  }
+  function logPanel(e) {
+    const it = logFor(e) || {}, d = lastObservedDays(e.planet, e.pred.tc);
+    return `<div class="logpanel"><div class="row" style="margin-top:0"><b>Log</b>
+      ${Object.entries(LOG_STATUS).map(([k, v]) => `<button class="seg ${it.status === k ? "on" : ""}" data-st="${k}" aria-pressed="${it.status === k}">${v}</button>`).join("")}
+      <label class="chk"><input type="checkbox" id="logAavso" ${it.aavso ? "checked" : ""}> AAVSO</label>
+      <label class="chk"><input type="checkbox" id="logExo" ${it.exoclock ? "checked" : ""}> ExoClock</label></div>
+      <input id="logNote" placeholder="Note (e.g. clouds after egress, timing ±0.6 min)" value="${esc(it.note || "")}">
+      ${d != null ? `<div class="hint">You logged another transit of this planet ${Math.abs(d)} days ${d >= 0 ? "earlier" : "later"}.</div>` : ""}</div>`;
+  }
+  function wireLogPanel(e) {
+    const box = document.querySelector("#detail .logpanel"); if (!box) return;
+    box.querySelectorAll("button[data-st]").forEach((b) => (b.onclick = () => { const cur = (logFor(e) || {}).status; logSet(e, { status: cur === b.dataset.st ? null : b.dataset.st }); renderNight(); }));
+    $("logAavso").onchange = () => { logSet(e, { aavso: $("logAavso").checked }); renderNight(); };
+    $("logExo").onchange = () => { logSet(e, { exoclock: $("logExo").checked }); renderNight(); };
+    $("logNote").onchange = () => { logSet(e, { note: $("logNote").value.trim() }); renderNight(); };
   }
   function predTable(e) {
     const src = e.planet.ephemSource || "nasa";
@@ -394,7 +527,7 @@ const App = (() => {
     const P = S.plan, n = P.night;
     return JSON.stringify({ generated_utc: new Date().toISOString(), app: "transit-planner", site: S.cfg.site, night: S.date,
       dark_start_utc: Core.isoUTC(n.darkStart), dark_end_utc: Core.isoUTC(n.darkEnd), catalogue: S.catMeta,
-      events: P.events.map(Core.eventToJSON), schedule: P.schedule.map((e) => e.planet.name), rejected: P.rejected }, null, 2);
+      events: P.events.map((e) => ({ ...Core.eventToJSON(e), cloud_mean_pct: e.cloud ? Math.round(e.cloud.mean) : null, cloud_model_spread_pct: e.cloud ? Math.round(e.cloud.spread) : null, log_status: (logFor(e) || {}).status || null })), schedule: P.schedule.map((e) => e.planet.name), rejected: P.rejected }, null, 2);
   }
   function planCSV() {
     const cols = ["planet", "vmag", "depth_ppt", "obs_start_utc", "ingress_utc", "tc_utc", "egress_utc", "obs_end_utc", "tc_sigma_min", "staleness", "snr", "min_alt_deg", "score", "ra_deg", "dec_deg"];
@@ -414,15 +547,20 @@ const App = (() => {
       const key = d + JSON.stringify(S.cfg) + S.planets.length;
       let P = S.weekCache.get(key);
       if (!P) { await new Promise((r) => setTimeout(r, 0)); P = Core.planNight(S.planets, d, S.cfg); S.weekCache.set(key, P); }
+      annotateClouds(P);
       prog.firstElementChild.style.width = `${(100 * (k + 1)) / nNights}%`;
-      rows.push({ d, P, value: P.schedule.reduce((a, e) => a + e.score, 0) });
+      const value = P.schedule.reduce((a, e) => a + e.score, 0);
+      // Expected value: each planned transit's score × the chance its window is clear (1 − mean cloud).
+      const expected = P.nightCloud ? P.schedule.reduce((a, e) => a + e.score * (1 - (e.cloud ? e.cloud.mean : P.nightCloud.mean) / 100), 0) : null;
+      rows.push({ d, P, value, expected, rank: expected ?? value });
     }
-    const best = Math.max(...rows.map((r) => r.value));
+    const best = Math.max(...rows.map((r) => r.rank));
     tb.innerHTML = rows.map(({ d, P, value }) => {
       const n = P.night, b = P.events[0];
       const dayName = new Date(d + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short", timeZone: "UTC" });
-      const isBest = value === best && value > 0;
-      return `<tr data-d="${d}" class="${P.events.length ? "" : "zero"}" title="Open the plan for ${dayName}"><td>${dayName}</td><td>${n.darkStart ? ((n.darkEnd - n.darkStart) * 24).toFixed(1) : "0"}</td><td>${Math.round(n.moonIllum[Math.floor(n.n / 2)] * 100)}%</td><td>${P.events.length}</td><td>${b ? esc(b.planet.name) + " " + badges(b.planet) : "–"}</td><td>${b ? b.score.toFixed(1) : "–"}</td><td style="text-align:left;white-space:normal">${P.schedule.map((e) => `${hm(e.obsStart)} ${esc(e.planet.name)}`).join(" · ") || "–"}</td><td class="valcell ${isBest ? "best" : ""}"><span class="vbar" style="width:${best > 0 ? Math.round((70 * value) / best) : 0}px"></span>${value.toFixed(0)}${isBest ? " ★" : ""}</td><td class="open">Open ›</td></tr>`;
+      const isBest = rows.find((r) => r.d === d).rank === best && best > 0;
+      const ex = rows.find((r) => r.d === d).expected;
+      return `<tr data-d="${d}" class="${P.events.length ? "" : "zero"}" title="Open the plan for ${dayName}"><td>${dayName}</td><td>${n.darkStart ? ((n.darkEnd - n.darkStart) * 24).toFixed(1) : "0"}</td><td>${Math.round(n.moonIllum[Math.floor(n.n / 2)] * 100)}%</td><td>${P.events.length}</td><td>${b ? esc(b.planet.name) + " " + badges(b.planet) : "–"}</td><td>${b ? b.score.toFixed(1) : "–"}</td><td style="text-align:left;white-space:normal">${P.schedule.map((e) => `${hm(e.obsStart)} ${esc(e.planet.name)}`).join(" · ") || "–"}</td><td class="wx">${cloudCell(P.nightCloud)}</td><td class="valcell ${isBest ? "best" : ""}"><span class="vbar" style="width:${best > 0 ? Math.round((70 * (ex ?? value)) / Math.max(best, value)) : 0}px"></span>${ex != null ? `${ex.toFixed(0)} <small class="muted">of ${value.toFixed(0)}</small>` : value.toFixed(0)}${isBest ? " ★" : ""}</td><td class="open">Open ›</td></tr>`;
     }).join("");
     prog.classList.remove("on"); $("btnWeek").disabled = false;
     S.weekFor = S.date + "|" + nNights + "|" + S.weekCache.size;
@@ -437,6 +575,7 @@ const App = (() => {
       ["mount.allow_flip_in_transit", "Allow flip during the flat bottom of a transit", "bool"], ["mount.flip_bottom_margin_min", "…keep this much flat bottom each side (min)", "number", 1], ["mount.flip_in_transit_penalty", "…score multiplier for those", "number", 0.05]]],
     ["Photometry (calibrate after first transit)", [["photometry.aperture_cm", "Aperture (cm)", "number", 0.1], ["photometry.ref_vmag", "Reference V mag", "number", 0.1], ["photometry.ref_ppt_per_min", "Noise at reference mag (ppt/min)", "number", 0.1], ["photometry.noise_floor_ppt_per_min", "Systematics floor (ppt/min)", "number", 0.1], ["photometry.min_transit_snr", "Minimum transit SNR", "number", 1], ["photometry.vmag_bright_limit", "Brightest host V", "number", 0.1], ["photometry.vmag_faint_limit", "Faintest host V", "number", 0.1]]],
     ["Project targets", [["projects.ephemeris_order", "Ephemeris to use", "order"], ["projects.exoclock_weight.alert", "Weight: ExoClock Alert", "number", 0.1], ["projects.exoclock_weight.high", "Weight: ExoClock High", "number", 0.1], ["projects.exoclock_weight.medium", "Weight: ExoClock Medium", "number", 0.1], ["projects.exoclock_weight.low", "Weight: ExoClock Low", "number", 0.1], ["projects.exoclock_weight.ttv", "Weight: ExoClock TTVs", "number", 0.1], ["projects.epw_weight", "Weight: Exoplanet Watch only", "number", 0.1], ["projects.none_weight", "Weight: neither list", "number", 0.1]]],
+    ["Cloud forecast", [["app.weather", "Use cloud forecast (sends your site, rounded to ~1 km, to Open-Meteo)", "bool"]]],
     ["NINA & catalogue", [["app.ninaHost", "NINA host", "text"], ["app.ninaPort", "NINA Advanced API port", "number", 1], ["app.seqIndex", "Sequence target container index", "number", 1], ["app.mirrorURL", "Catalogue mirror URL", "text"], ["app.epwMirrorURL", "Exoplanet Watch mirror URL", "text"]]],
   ];
   const HELP = {
@@ -492,7 +631,8 @@ const App = (() => {
     try { Intl.DateTimeFormat("en-GB", { timeZone: r.site.timezone }); } catch { toast("Unknown time zone – use a name like Europe/London."); return false; }
     S.app = r.app; delete r.app; S.cfg = Core.mergeConfig(Core.DEFAULTS, r);
     store.set("cfg", S.cfg); store.set("app", S.app); S.weekCache.clear();
-    setDirty(false); renderCatalog(); applyLists();
+    setDirty(false); renderCatalog(); rebuildComb(); applyLists();
+    if (S.app.weather) fetchWeather(false); else setWxStatus("");
     toast(!siteReady() ? "Settings saved – enter your latitude and longitude to plan." : !S.planets.length ? 'Settings saved. Next: <b>load the planet catalogue</b> on the Catalogue tab.' : "Settings saved – the plan has been updated.", 5000); return true;
   }
 
@@ -558,19 +698,36 @@ const App = (() => {
   }
 
   // ------------------------------------------------------------------ wiring
-  const TABS = ["tonight", "week", "catalog", "settings", "help"];
+  const TABS = ["tonight", "week", "catalog", "log", "settings", "help"];
   function showTab(t) {
     const was = document.querySelector("nav button.active")?.dataset.tab;
     if (was === "settings" && t !== "settings" && S.dirty) toast("Your settings changes aren't saved yet – go back to <b>Settings</b> and press <b>Save changes</b>.", 7000);
     document.querySelectorAll("nav button").forEach((b) => { b.classList.toggle("active", b.dataset.tab === t); b.setAttribute("aria-current", b.dataset.tab === t ? "page" : "false"); });
     document.querySelectorAll("main section").forEach((s) => s.classList.toggle("active", s.id === "tab-" + t));
     if (t === "settings" && !S.dirty) renderSettings();
+    if (t === "log") renderLog();
     if (t === "week" && siteReady() && S.planets.length && !$("btnWeek").disabled && S.weekFor !== S.date + "|" + $("weekNights").value + "|" + S.weekCache.size) planWeek();
     if (t === "tonight") requestAnimationFrame(() => S.plan && (drawGantt(), S.sel && drawAltChart(S.sel)));
   }
   function setNightMode(on) { document.documentElement.classList.toggle("night", on); store.set("night", on); $("btnNight").setAttribute("aria-pressed", on); if (S.plan) { drawGantt(); if (S.sel) drawAltChart(S.sel); } }
 
   function init() {
+    rebuildComb();
+    $("btnWx").onclick = $("btnWxWeek").onclick = () => (S.app.weather ? fetchWeather(true) : (showTab("settings"), toast("Turn on <b>Use cloud forecast</b> under <b>Cloud forecast</b>, then Save.", 6000)));
+    $("btnLogJSON").onclick = () => download("transit-planner-log.json", JSON.stringify({ app: "transit-planner", exported: new Date().toISOString(), log: S.log }, null, 2), "application/json");
+    $("btnLogCSV").onclick = () => download("transit-planner-log.csv", logCSV(), "text/csv");
+    $("btnLogImport").onclick = () => $("fileLog").click();
+    $("fileLog").onchange = (ev) => { const f = ev.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => importLog(String(rd.result)); rd.readAsText(f); ev.target.value = ""; };
+    $("logTable").querySelector("tbody").onclick = async (ev) => {
+      const del = ev.target.closest("button[data-del]");
+      if (del) { if (await confirmDlg("Delete this log entry?")) { S.log = S.log.filter((x) => x.key !== del.dataset.del); store.set("log", S.log); renderLog(); if (S.plan) renderNight(); } return; }
+      const go = ev.target.closest("button[data-go]"); if (go) { showTab(go.dataset.go); return; }
+      const tr = ev.target.closest("tr[data-k]"); if (!tr) return;
+      const it = S.log.find((x) => x.key === tr.dataset.k); if (!it) return;
+      setDate(it.night); showTab("tonight");
+      const e = S.plan && S.plan.events.find((x) => Core.logKey(x.planet.name, x.pred.tc) === it.key);
+      if (e) select(e); else toast(`${esc(it.planet)} isn't in that night's plan with the current filters and settings.`, 6000);
+    };
     document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
     $("btnNight").onclick = () => setNightMode(!document.documentElement.classList.contains("night"));
     $("btnNight").setAttribute("aria-pressed", document.documentElement.classList.contains("night"));
@@ -651,7 +808,7 @@ const App = (() => {
       } else if (ev.key === "n" || ev.key === "N") $("btnNight").click();
       else if (ev.key === "t" || ev.key === "T") $("btnToday").click();
       else if ((ev.key === "f" || ev.key === "F") && S.sel && $("btnFrame") && $("tab-tonight").classList.contains("active")) $("btnFrame").click();
-      else if (/^[1-5]$/.test(ev.key) && !document.querySelector("dialog[open]")) showTab(TABS[+ev.key - 1]);
+      else if (/^[1-6]$/.test(ev.key) && !document.querySelector("dialog[open]")) showTab(TABS[+ev.key - 1]);
     });
     // keep the "now" marker moving
     setInterval(() => { if (S.plan && $("tab-tonight").classList.contains("active") && !document.hidden) { drawGantt(); if (S.sel) drawAltChart(S.sel); } }, 60000);
@@ -663,6 +820,8 @@ const App = (() => {
     if (saved && S.catMeta) { try { loadCatalogText(JSON.parse(saved), S.catMeta, false); loaded = true; } catch { /* corrupt cache */ } }
     if (!loaded) { applyLists(false); renderCatalog(); replan(); }
     renderLists();
+    if (S.app.weather) fetchWeather(false);
+    setInterval(() => { if (S.app.weather && S.forecast && Date.now() - S.forecast.fetched > 3 * 3600e3) fetchWeather(false); }, 15 * 60e3);
     ninaTest(true);
     if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
   }

@@ -14,7 +14,11 @@ import sys, http.server, functools
 class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
     def end_headers(self): self.send_header('Access-Control-Allow-Origin', '*'); super().end_headers()
-    def translate_path(self, path): return sys.argv[1] + '/synthetic.csv' if path.startswith('/catalog.csv') else sys.argv[1] + '/__none__'
+    def translate_path(self, path):
+        if path.startswith('/catalog.csv'): return sys.argv[1] + '/synthetic.csv'
+        if path.startswith('/v1/forecast') and 'models=ukmo_seamless' in path: return sys.argv[1] + '/../fixtures/openmeteo_a.json'
+        if path.startswith('/v1/forecast') and 'models=ecmwf_ifs025' in path: return sys.argv[1] + '/../fixtures/openmeteo_b.json'
+        return sys.argv[1] + '/__none__'
 http.server.ThreadingHTTPServer(('127.0.0.1', 18731), H).serve_forever()
 """
 AUTO_CONFIRM = """
@@ -123,6 +127,48 @@ async def main():
             await pg.click("nav button[data-tab=catalog]"); await pg.click("#btnFetchMirror")
             await pg.wait_for_function("document.getElementById('toast').textContent.includes(\"Couldn't download the catalogue\")", timeout=30000)
             ok((await pg.evaluate("App.S.basePlanets.length")) == 1200, "failed download keeps the existing catalogue and explains both failures")
+            # cloud forecast (opt-in) against a mock Open-Meteo: two models answer, two fail
+            await pg.click("nav button[data-tab=tonight]")
+            await pg.fill("#nightDate", "2026-12-05"); await pg.dispatch_event("#nightDate", "change"); await pg.wait_for_timeout(300)
+            ok(await pg.evaluate("!App.S.comb && !document.body.classList.contains('wx-on')"), "forecast is off by default (no Cloud column)")
+            await pg.evaluate("App.S.app.weatherBase = 'http://127.0.0.1:18731/v1/forecast'")
+            await pg.click("nav button[data-tab=settings]"); await pg.select_option("#f_app_weather", "1"); await pg.click("#btnSave")
+            await pg.wait_for_function("App.S.comb && App.S.comb.models.length === 2", timeout=15000)
+            ok(await pg.evaluate("JSON.stringify(App.S.forecast.failed)") == '["DWD ICON","NOAA GFS"]', "partial forecast failure tolerated and reported")
+            ok(await pg.evaluate("App.S.forecast.lat === +App.S.cfg.site.latitude.toFixed(2) && App.S.forecast.lon === +App.S.cfg.site.longitude.toFixed(2)"), "request used the site rounded to 0.01°")
+            await pg.click("nav button[data-tab=tonight]"); await pg.wait_for_timeout(300)
+            ok(await pg.is_visible("#rankTable th.wx") and await pg.evaluate("App.S.plan.events.some(e => e.cloud && e.cloud.nModels === 2)"), "Cloud column and per-transit cloud shown")
+            ok("Met Office" in await pg.inner_text("#wxStatus") and "unavailable: DWD ICON" in await pg.inner_text("#wxStatus"), "forecast source line")
+            await pg.click("nav button[data-tab=week]"); await pg.wait_for_timeout(2500)
+            ok(await pg.locator("#weekTable td.wx .cl").count() >= 5 and " of " in await pg.inner_text("#weekTable"), "Week ahead shows cloud and expected value")
+            await pg.screenshot(path=OUT / "8_week_clouds.png", full_page=True)
+            await pg.click("nav button[data-tab=tonight]"); await pg.wait_for_timeout(300)
+            await pg.screenshot(path=OUT / "9_night_clouds.png", full_page=True)
+            # observation log
+            await pg.click("#rankTable tbody tr:nth-child(1)"); await pg.wait_for_timeout(200)
+            name = await pg.evaluate("App.S.sel.planet.name")
+            await pg.click("#detail button[data-st=observed]"); await pg.wait_for_timeout(200)
+            ok("observed" in await pg.inner_text("#rankTable tbody tr:nth-child(1)"), "logged status shows in the table")
+            await pg.check("#logAavso"); await pg.wait_for_timeout(200)
+            await pg.fill("#logNote", "test note, clear sky"); await pg.dispatch_event("#logNote", "change"); await pg.wait_for_timeout(200)
+            ok(await pg.evaluate("App.S.log.length === 1 && App.S.log[0].status === 'submitted' && App.S.log[0].aavso && App.S.log[0].note === 'test note, clear sky'"), "AAVSO tick marks it submitted, note saved")
+            await pg.click("nav button[data-tab=log]")
+            ok(name in await pg.inner_text("#logTable") and "1</b> submitted to AAVSO" in await pg.inner_html("#logSummary"), "Log tab lists the entry and counts it")
+            await pg.screenshot(path=OUT / "10_log.png", full_page=True)
+            async with pg.expect_download() as dl:
+                await pg.click("#btnLogJSON")
+            logfile = Path(await (await dl.value).path()); logdata = json.loads(logfile.read_text())
+            ok(len(logdata["log"]) == 1, "log export")
+            await pg.click("#logTable button[data-del]"); await pg.wait_for_timeout(300)
+            ok(await pg.evaluate("App.S.log.length") == 0, "delete (after confirm)")
+            await pg.set_input_files("#fileLog", str(logfile)); await pg.wait_for_timeout(300)
+            ok(await pg.evaluate("App.S.log.length") == 1, "log import restores the entry")
+            await pg.click("#logTable tbody tr:nth-child(1) td:nth-child(2)"); await pg.wait_for_timeout(400)
+            ok(await pg.evaluate("App.S.date") == "2026-12-05" and await pg.evaluate("App.S.sel && App.S.sel.planet.name") == name, "clicking a log row opens that transit")
+            # turn the forecast off again for the remaining steps
+            await pg.click("nav button[data-tab=settings]"); await pg.select_option("#f_app_weather", "0"); await pg.click("#btnSave"); await pg.wait_for_timeout(300)
+            ok(await pg.evaluate("!document.body.classList.contains('wx-on')"), "turning the forecast off hides cloud columns")
+            await pg.click("nav button[data-tab=catalog]")
             # project target lists
             await pg.set_input_files("#fileEPW", str(T / "fixtures/epw_sample.json")); await pg.wait_for_timeout(500)
             ok("101" in await pg.inner_text("#epwStatus") and "100" in await pg.inner_text("#epwStatus"), "Exoplanet Watch list imported and matched")
