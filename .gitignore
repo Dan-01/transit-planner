@@ -1,0 +1,4 @@
+source/dist/
+__pycache__/
+.pytest_cache/
+source/test/ref/config.yaml

@@ -1,0 +1,54 @@
+# Clear Night Planner – site and rig configuration
+# Copy to config.yaml and edit. All times are handled in UTC internally;
+# output is shown in `site.timezone`.
+
+site:
+  name: "Garden"
+  latitude: 51.5        # degrees N  <-- SET THIS (placeholder)
+  longitude: -0.1       # degrees E (west is negative)  <-- SET THIS (placeholder)
+  elevation_m: 50
+  timezone: "Europe/London"
+
+horizon:
+  # Simple model: a single minimum altitude all around.
+  min_altitude_deg: 40
+  # Optional obstruction mask; raises the limit above min_altitude_deg where higher.
+  # List of [azimuth_deg, min_alt_deg] points, linearly interpolated, wrapping at 360.
+  # mask: [[0, 35], [90, 45], [180, 30], [270, 40]]
+  mask: []
+
+night:
+  sun_max_altitude_deg: -12     # nautical twilight; -18 for astronomical
+  sample_minutes: 2             # time resolution of altitude checks
+
+transit:
+  baseline_ideal_min: 60        # out-of-transit baseline wanted each side
+  baseline_min_min: 30          # minimum acceptable each side
+  flip_guard_min: 15            # no meridian flip within this many minutes of ingress/egress
+
+mount:
+  # HEQ5 Pro meridian behaviour as configured in N.I.N.A.
+  # The mount can track from (meridian + min) up to (meridian + max) before it must flip.
+  flip_minutes_after_meridian_min: 5
+  flip_minutes_after_meridian_max: 15
+  flip_duration_min: 5          # slew + recentre + guiding settle
+
+moon:
+  min_separation_deg: 30        # reject if Moon is up and closer than this
+
+photometry:
+  # Rough noise model – calibrate after your first real transit (Phase 0).
+  aperture_cm: 15
+  ref_vmag: 11.0
+  ref_ppt_per_min: 2.0          # photon+sky noise per 1-min bin at ref_vmag
+  noise_floor_ppt_per_min: 0.8  # systematics floor
+  min_transit_snr: 15           # reject transits shallower than this
+  vmag_bright_limit: 7.0        # too bright (saturation / no comp stars)
+  vmag_faint_limit: 14.0
+
+catalog:
+  path: "data/transiting_planets.csv"
+  max_age_days: 7               # `cnp fetch` refreshes when older
+
+output:
+  top_n: 10

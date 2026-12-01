@@ -1,0 +1,120 @@
+"""Playwright UI test against the built single file and a mock NINA (Advanced API)."""
+import asyncio, json, subprocess, sys, time
+from pathlib import Path
+from playwright.async_api import async_playwright
+
+T = Path(__file__).parent; OUT = Path("/tmp/tp_shots"); OUT.mkdir(exist_ok=True)
+URL = (T.parent / "dist/Transit-Planner.html").resolve().as_uri()
+LOG = Path("/tmp/tp_nina.log")
+FAIL = []
+def ok(c, m): print(("PASS " if c else "FAIL ") + m); (None if c else FAIL.append(m))
+
+AUTO_CONFIRM = """
+(() => { const o = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { o.call(this); if (this.id === 'dlgConfirm') setTimeout(() => document.getElementById('btnConfirmOk').click(), 50); }; })();
+"""
+
+async def main():
+    LOG.write_text("")
+    nina = subprocess.Popen([sys.executable, str(T / "nina_mock.py"), "cors", str(LOG)]); time.sleep(0.8)
+    try:
+        async with async_playwright() as p:
+            b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+            pg = await b.new_page(viewport={"width": 1600, "height": 1100})
+            errs = []
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.on("console", lambda m: m.type == "error" and "1888" not in m.text and errs.append(m.text))
+            await pg.add_init_script(AUTO_CONFIRM)
+            await pg.goto(URL)
+            await pg.wait_for_timeout(800)
+            ok(await pg.is_visible("#needSetup"), "fresh start shows setup card")
+            ok("connected" in (await pg.inner_text("#ninaText")), "NINA pill shows connected")
+            await pg.screenshot(path=OUT / "0_setup.png")
+
+            # Import site + horizon + flip from NINA
+            await pg.click("nav button[data-tab=settings]"); await pg.click("#btnNinaImport"); await pg.wait_for_timeout(600)
+            cfg = await pg.evaluate("App.S.cfg")
+            ok(abs(cfg["site"]["latitude"] - 52.205) < 1e-6 and cfg["mount"]["flip_minutes_after_meridian_max"] == 20, "NINA import: site and flip limits")
+            ok(36 <= len(cfg["horizon"]["mask"]) <= 72, f"NINA import: horizon downsampled to {len(cfg['horizon']['mask'])} points")
+            ok(await pg.input_value("#f_site_latitude") == "52.205", "settings form refreshed after import")
+
+            # Settings round trip with validation
+            await pg.fill("#f_horizon_min_altitude_deg", "35"); await pg.click("#btnSave")
+            ok((await pg.evaluate("App.S.cfg.horizon.min_altitude_deg")) == 35, "settings save")
+            await pg.fill("#f_site_timezone", "Mars/Olympus"); await pg.click("#btnSave")
+            ok((await pg.evaluate("App.S.cfg.site.timezone")) != "Mars/Olympus", "bad time zone rejected")
+            await pg.fill("#f_site_timezone", "Europe/London"); await pg.fill("#f_horizon_min_altitude_deg", "40"); await pg.click("#btnSave")
+
+            # Demo catalogue → night plan
+            await pg.click("nav button[data-tab=catalog]"); await pg.click("#btnDemo"); await pg.wait_for_timeout(500)
+            await pg.fill("#nightDate", "2026-12-05"); await pg.dispatch_event("#nightDate", "change"); await pg.wait_for_timeout(500)
+            n = await pg.evaluate("App.S.plan.events.length")
+            ok(n > 3, f"demo plan has {n} events")
+            ok(await pg.is_visible(".demo-banner"), "demo banner visible")
+            rows = await pg.locator("#rankTable tbody tr").count()
+            ok(rows == min(n, 60), f"ranked table rows {rows}")
+            ok(await pg.is_visible("#altCanvas"), "detail chart shown for default selection")
+            await pg.screenshot(path=OUT / "1_night.png", full_page=True)
+
+            # select via table and keyboard
+            await pg.click("#rankTable tbody tr:nth-child(3)")
+            sel3 = await pg.evaluate("App.S.plan.events.indexOf(App.S.sel)")
+            ok(sel3 == 2, "row click selects")
+            await pg.keyboard.press("ArrowDown")
+            ok((await pg.evaluate("App.S.plan.events.indexOf(App.S.sel)")) == 3, "arrow key moves selection")
+
+            # NINA actions
+            LOG.write_text("")
+            await pg.click("#btnFrame"); await pg.wait_for_timeout(300)
+            await pg.click("#btnSlew"); await pg.wait_for_timeout(500)
+            await pg.click("#btnSeqTarget"); await pg.wait_for_timeout(300)
+            calls = [json.loads(l) for l in LOG.read_text().splitlines()]
+            paths = [c["path"] for c in calls]
+            sel = await pg.evaluate("({ra: App.S.sel.planet.ra, dec: App.S.sel.planet.dec, name: App.S.sel.planet.name})")
+            fc = next((c for c in calls if c["path"].endswith("set-coordinates")), {})
+            ok(abs(float(fc.get("RAangle", -1)) - sel["ra"]) < 1e-6 and abs(float(fc.get("DecAngle", -99)) - sel["dec"]) < 1e-6, "framing coordinates sent in degrees")
+            ok(any(c["path"].endswith("framing/slew") and c.get("slew_option") == "Center" for c in calls), "slew & centre after confirm")
+            st = next((c for c in calls if c["path"].endswith("set-target")), {})
+            ok(st.get("name") == sel["name"] and st.get("index") == "0", "sequence target set")
+
+            # night navigation + exports
+            await pg.click("#btnNext"); await pg.wait_for_timeout(300)
+            ok((await pg.input_value("#nightDate")) == "2026-12-06", "next night")
+            async with pg.expect_download() as dl:
+                await pg.click("#btnExportJSON")
+            data = json.loads(Path(await (await dl.value).path()).read_text())
+            ok(data["night"] == "2026-12-06" and len(data["events"]) == await pg.evaluate("App.S.plan.events.length") and "tc_utc" in data["events"][0], "plan JSON export")
+
+            # week
+            await pg.click("nav button[data-tab=week]"); await pg.click("#btnWeek")
+            await pg.wait_for_function("document.querySelectorAll('#weekTable tbody tr').length === 7", timeout=60000)
+            ok(await pg.locator("#weekTable .best").count() == 1, "week view marks best night")
+            await pg.screenshot(path=OUT / "2_week.png", full_page=True)
+            await pg.click("#weekTable tbody tr:nth-child(3)")
+            ok((await pg.input_value("#nightDate")) == "2026-12-08", "week row opens that night")
+
+            # night mode
+            await pg.click("#btnNight"); await pg.wait_for_timeout(300)
+            ok(await pg.evaluate("document.documentElement.classList.contains('night')"), "night mode toggles")
+            await pg.screenshot(path=OUT / "3_night_mode.png", full_page=True)
+            await pg.click("#btnNight")
+
+            # CSV import of a real-format file (persisted) and reload
+            await pg.click("nav button[data-tab=catalog]")
+            await pg.set_input_files("#fileCSV", str(T / "ref/synthetic.csv")); await pg.wait_for_timeout(600)
+            ok((await pg.evaluate("App.S.planets.length")) == 1200 and not await pg.is_visible(".demo-banner"), "CSV import replaces demo")
+            await pg.reload(); await pg.wait_for_timeout(800)
+            ok((await pg.evaluate("App.S.planets.length")) == 1200, "catalogue persists across reload")
+            ok(abs((await pg.evaluate("App.S.cfg.site.latitude")) - 52.205) < 1e-6, "settings persist across reload")
+
+            # narrow (phone) layout renders without errors
+            await pg.set_viewport_size({"width": 420, "height": 900}); await pg.wait_for_timeout(300)
+            await pg.screenshot(path=OUT / "4_phone.png", full_page=True)
+            ok(not errs, "no page errors: " + "; ".join(errs[:3]))
+            await b.close()
+    finally:
+        nina.terminate()
+    if FAIL: print("FAILED:", FAIL); sys.exit(1)
+    print("UI OK")
+
+asyncio.run(main())

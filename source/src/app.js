@@ -1,0 +1,449 @@
+/* Transit Planner – UI. Depends on Core (core.js). */
+const App = (() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem("tp." + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem("tp." + k, JSON.stringify(v)); return true; } catch { return false; } },
+  };
+  const browserTZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/London"; } catch { return "Europe/London"; } })();
+  const APP_DEFAULTS = { ninaHost: "localhost", ninaPort: 1888, seqIndex: 0, mirrorURL: "https://dan-01.github.io/transit-planner/catalog.csv" };
+
+  const S = {
+    cfg: Core.mergeConfig(Core.mergeConfig(Core.DEFAULTS, { site: { timezone: browserTZ } }), store.get("cfg", {})),
+    app: Object.assign({}, APP_DEFAULTS, store.get("app", {})),
+    planets: [], catMeta: store.get("catMeta", null), demo: false,
+    date: null, plan: null, sel: null, nina: { mode: null, version: "" }, weekCache: new Map(), ganttHits: [],
+  };
+
+  // ------------------------------------------------------------------ helpers
+  function toast(msg, ms = 3500) { const t = $("toast"); t.innerHTML = msg; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => (t.style.display = "none"), ms); }
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const tz = () => S.cfg.site.timezone;
+  const hm = (jd) => (jd == null ? "–" : Core.fmtLocal(jd, tz()));
+  const siteReady = () => Number.isFinite(S.cfg.site.latitude) && Number.isFinite(S.cfg.site.longitude);
+  function confirmDlg(text) {
+    return new Promise((res) => {
+      $("confirmText").innerHTML = text; const d = $("dlgConfirm");
+      const done = (v) => { d.close(); $("btnConfirmOk").onclick = $("btnConfirmNo").onclick = null; res(v); };
+      $("btnConfirmOk").onclick = () => done(true); $("btnConfirmNo").onclick = () => done(false); d.showModal();
+    });
+  }
+  function download(name, text, type) {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  function defaultDate() {
+    // Before local noon, "tonight" still means the night that started yesterday evening.
+    const now = new Date(), today = Core.todayIn(tz());
+    const hour = +new Intl.DateTimeFormat("en-GB", { timeZone: tz(), hour: "2-digit", hourCycle: "h23" }).format(now);
+    return hour < 12 ? Core.addDays(today, -1) : today;
+  }
+
+  // ------------------------------------------------------------------ catalogue
+  function loadCatalogText(text, meta, persist = true) {
+    const { planets, skipped } = Core.parseCatalog(text);
+    if (!planets.length) throw new Error("No usable planets found in that file. Is it an Exoplanet Archive CSV with the columns listed on the Catalogue tab?");
+    S.planets = planets; S.demo = !!meta.demo; S.catMeta = { ...meta, count: planets.length, skipped: skipped.length };
+    document.body.classList.toggle("demo", S.demo);
+    if (persist && !S.demo) {
+      if (!store.set("catalog", text)) toast("Catalogue loaded, but this browser wouldn't store it – you'll need to load it again next time.", 6000);
+      store.set("catMeta", S.catMeta);
+    }
+    S.weekCache.clear(); renderCatalog(); replan();
+  }
+  function catAgeDays() { return S.catMeta && S.catMeta.date ? (Date.now() - S.catMeta.date) / 864e5 : null; }
+  function renderCatalog() {
+    const m = S.catMeta, dot = $("catDot"), age = catAgeDays();
+    dot.className = "dot" + (S.demo ? " demo" : S.planets.length ? " live" : "");
+    $("catPill").classList.toggle("stale", age != null && age > 14 && !S.demo);
+    $("catText").textContent = S.demo ? `Demo data · ${S.planets.length} synthetic planets` : S.planets.length ? `${S.planets.length.toLocaleString()} planets · ${m.source} · ${age < 1 ? "today" : Math.floor(age) + " d old"}` : "No catalogue";
+    $("catStatus").innerHTML = S.planets.length
+      ? `${S.demo ? "<b>Demo data</b> (synthetic). " : ""}${S.planets.length.toLocaleString()} transiting planets loaded from <b>${esc(m.source)}</b>${m.date ? " on " + new Date(m.date).toLocaleString("en-GB") : ""}. ${m.skipped ? m.skipped + " skipped for missing ephemeris data." : ""}${age > 14 && !S.demo ? ' <span class="warn">Over two weeks old – update it.</span>' : ""}`
+      : "No catalogue loaded yet.";
+    const minDec = siteReady() ? S.cfg.site.latitude - (90 - Core.minHorizon(S.cfg)) : -90;
+    $("lnkTap").href = Core.tapURL(minDec);
+  }
+  async function fetchCatalog(url, source) {
+    const btns = ["btnFetchNasa", "btnFetchMirror"].map($); btns.forEach((b) => (b.disabled = true));
+    toast(`Downloading from ${source}…`, 60000);
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const text = await r.text();
+      loadCatalogText(text, { source, date: Date.now() });
+      toast(`Loaded ${S.planets.length.toLocaleString()} planets from ${source}.`);
+    } catch (e) {
+      toast(`Couldn't download from ${source} (${esc(e.message)}). The browser may be blocking it – use “open the query in a new tab”, save the CSV and import it.`, 9000);
+    } finally { btns.forEach((b) => (b.disabled = false)); }
+  }
+  function importFile(file) {
+    const rd = new FileReader();
+    rd.onload = () => { try { loadCatalogText(String(rd.result), { source: "file " + file.name, date: Date.now() }); toast(`Imported ${S.planets.length.toLocaleString()} planets.`); } catch (e) { toast(esc(e.message), 7000); } };
+    rd.readAsText(file);
+  }
+
+  // ------------------------------------------------------------------ planning
+  function replan() {
+    S.sel = null;
+    if (!siteReady() || !S.planets.length) { S.plan = null; renderNight(); return; }
+    S.plan = Core.planNight(S.planets, S.date, S.cfg);
+    S.sel = S.plan.schedule[0] || S.plan.events[0] || null;
+    renderNight();
+  }
+  function setDate(d) { S.date = d; $("nightDate").value = d; replan(); }
+
+  // ------------------------------------------------------------------ night view
+  function renderSetup() {
+    const need = [];
+    if (!siteReady()) need.push(`<p><b>Set your observing site.</b></p><button class="primary" data-go="settings">Open settings</button><button id="btnGeo">Use this device's location</button><button data-act="ninaImport">Import from NINA</button>`);
+    if (!S.planets.length) need.push(`<p><b>Load the planet catalogue.</b></p><button class="primary" data-act="nasa">Update from NASA</button><button data-go="catalog">Other options</button><button data-act="demo">Try demo data</button>`);
+    $("needSetup").innerHTML = need.join("<hr style='border-color:var(--line)'>");
+    $("needSetup").style.display = need.length ? "block" : "none";
+    $("nightBody").style.display = need.length ? "none" : "block";
+    return need.length > 0;
+  }
+  function renderNight() {
+    if (renderSetup()) return;
+    const P = S.plan, n = P.night;
+    const moonMid = n.moonIllum[Math.floor(n.n / 2)];
+    const darkH = n.darkStart ? ((n.darkEnd - n.darkStart) * 24).toFixed(1) : 0;
+    const planVal = P.schedule.reduce((a, e) => a + e.score, 0);
+    $("nightSummary").innerHTML = n.darkStart
+      ? `<span>Dark <b>${hm(n.darkStart)}–${hm(n.darkEnd)}</b> (${darkH} h, Sun &lt; ${S.cfg.night.sun_max_altitude_deg}°)</span><span>Moon <b>${Math.round(moonMid * 100)}%</b></span><span><b>${P.events.length}</b> observable transits</span><span>Suggested plan: <b>${P.schedule.length}</b> target${P.schedule.length === 1 ? "" : "s"}, value <b>${planVal.toFixed(0)}</b></span>`
+      : `<span class="warn">No darkness tonight (Sun never below ${S.cfg.night.sun_max_altitude_deg}°).</span>`;
+    const tb = $("rankTable").querySelector("tbody"); const planSet = new Set(P.schedule);
+    tb.innerHTML = P.events.slice(0, 60).map((e, i) => `<tr data-i="${i}" class="${e === S.sel ? "sel" : ""}"><td>${i + 1}</td><td>${esc(e.planet.name)} ${planSet.has(e) ? '<span class="tag plan">plan</span>' : ""}</td><td>${e.planet.vmag.toFixed(1)}</td><td>${e.planet.depthPpt.toFixed(1)}</td><td>${hm(e.pred.ingress)}–${hm(e.pred.egress)}</td><td>${e.pred.sigmaMin.toFixed(1)}</td><td>${e.pred.staleness.toFixed(3)}</td><td>${e.snr.toFixed(0)}</td><td>${e.minAlt.toFixed(0)}°</td><td>${e.flip.status === "in_baseline" ? '<span class="tag flip" title="Meridian flip in a baseline">▲</span>' : ""}</td><td><b>${e.score.toFixed(1)}</b></td></tr>`).join("")
+      || `<tr><td colspan="11" class="empty" style="text-align:center">No transits pass the constraints tonight.</td></tr>`;
+    $("rankNote").textContent = P.events.length > 60 ? `top 60 of ${P.events.length}` : "";
+    const rj = Object.entries(P.rejected).sort((a, b) => b[1] - a[1]);
+    $("rejectNote").textContent = rj.length ? "Left out: " + rj.map(([k, v]) => `${k} ${v}`).join(" · ") : "";
+    drawGantt(); renderDetail();
+  }
+
+  function setupCanvas(cv, h) {
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth || 800;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = h + "px";
+    const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); return { g, w, h };
+  }
+  function shadeNight(g, n, x, top, bottom, j0, j1) {
+    for (let i = 0; i < n.n - 1; i++) {
+      if (n.jd[i + 1] < j0 || n.jd[i] > j1) continue;
+      const s = n.sunAlt[i];
+      g.fillStyle = s <= S.cfg.night.sun_max_altitude_deg ? css("--dark") : s < 0 ? css("--twilight") : css("--panel2");
+      g.fillRect(x(n.jd[i]), top, x(n.jd[i + 1]) - x(n.jd[i]) + 0.5, bottom - top);
+    }
+  }
+  function hourTicks(g, x, j0, j1, top, bottom, labelY) {
+    g.strokeStyle = css("--line"); g.fillStyle = css("--muted"); g.font = "12px Segoe UI, system-ui, sans-serif"; g.textAlign = "center";
+    const startMs = Math.ceil(Core.msFromJd(j0) / 3600000) * 3600000;
+    const pxPerHour = x(j0 + 1 / 24) - x(j0), every = pxPerHour >= 44 ? 1 : pxPerHour >= 22 ? 2 : 3;
+    let k = 0;
+    for (let ms = startMs; Core.jdFromMs(ms) <= j1; ms += 3600000, k++) {
+      const jd = Core.jdFromMs(ms), xx = x(jd);
+      g.globalAlpha = 0.5; g.beginPath(); g.moveTo(xx, top); g.lineTo(xx, bottom); g.stroke(); g.globalAlpha = 1;
+      if (k % every === 0) g.fillText(hm(jd + 1 / 86400), xx, labelY);
+    }
+  }
+  function drawGantt() {
+    const cv = $("ganttCanvas"), P = S.plan, n = P.night;
+    const rows = [...P.events.slice(0, 12)].sort((a, b) => a.obsStart - b.obsStart);
+    const H = Math.max(120, 40 + rows.length * 24 + 14);
+    const { g, w, h } = setupCanvas(cv, H);
+    g.fillStyle = css("--canvasbg"); g.fillRect(0, 0, w, h);
+    S.ganttHits = [];
+    if (!n.darkStart) return;
+    const L = w < 600 ? 110 : 150, R = 12, top = 22, bottom = h - 6;
+    const j0 = n.darkStart - 1 / 24, j1 = n.darkEnd + 1 / 24, x = (jd) => L + ((jd - j0) / (j1 - j0)) * (w - L - R);
+    shadeNight(g, n, x, top, bottom, j0, j1);
+    // Moon-up strip
+    g.fillStyle = css("--yellow"); g.globalAlpha = 0.35;
+    for (let i = 0; i < n.n - 1; i++) if (n.moonAlt[i] > 0 && n.jd[i] >= j0 && n.jd[i] <= j1) g.fillRect(x(n.jd[i]), top, x(n.jd[i + 1]) - x(n.jd[i]) + 0.5, 3);
+    g.globalAlpha = 1;
+    hourTicks(g, x, j0, j1, top, bottom, 14);
+    const planSet = new Set(P.schedule), rank = new Map(P.events.map((e, i) => [e, i + 1]));
+    rows.forEach((e, k) => {
+      const y = top + 8 + k * 24, bh = 14;
+      g.fillStyle = e === S.sel ? css("--text") : css("--muted"); g.textAlign = "right"; g.font = (e === S.sel ? "600 " : "") + "13px Segoe UI, system-ui, sans-serif";
+      g.fillText(`${rank.get(e)}. ${e.planet.name}`.slice(0, L < 150 ? 14 : 20), L - 8, y + 11);
+      g.fillStyle = css("--accent"); g.globalAlpha = 0.25; g.fillRect(x(e.obsStart), y, x(e.obsEnd) - x(e.obsStart), bh);
+      g.globalAlpha = 1; g.fillRect(x(e.pred.ingress), y, Math.max(2, x(e.pred.egress) - x(e.pred.ingress)), bh);
+      g.strokeStyle = css("--yellow"); g.lineWidth = 1; g.strokeRect(x(e.protStart), y - 2, x(e.protEnd) - x(e.protStart), bh + 4);
+      if (planSet.has(e)) { g.strokeStyle = css("--good"); g.lineWidth = 2; g.strokeRect(x(e.obsStart) - 1, y - 4, x(e.obsEnd) - x(e.obsStart) + 2, bh + 8); }
+      if (e === S.sel) { g.strokeStyle = css("--text"); g.lineWidth = 1; g.setLineDash([3, 3]); g.strokeRect(2, y - 5, w - 4, bh + 10); g.setLineDash([]); }
+      if (e.flip.flip) { const fx = x(e.flip.flip); g.fillStyle = css("--warn"); g.beginPath(); g.moveTo(fx, y + bh + 4); g.lineTo(fx - 5, y + bh + 10); g.lineTo(fx + 5, y + bh + 10); g.fill(); }
+      S.ganttHits.push({ y0: y - 5, y1: y + bh + 10, e });
+    });
+    g.lineWidth = 1;
+  }
+
+  function drawAltChart(e) {
+    const cv = $("altCanvas"); if (!cv) return;
+    const n = S.plan.night, tr = e.track;
+    const { g, w, h } = setupCanvas(cv, 280);
+    g.fillStyle = css("--canvasbg"); g.fillRect(0, 0, w, h);
+    const L = 34, R = 10, top = 10, bottom = h - 24;
+    const j0 = n.darkStart - 1 / 24, j1 = n.darkEnd + 1 / 24;
+    const x = (jd) => L + ((jd - j0) / (j1 - j0)) * (w - L - R), y = (alt) => bottom - (Math.max(0, alt) / 90) * (bottom - top);
+    shadeNight(g, n, x, top, bottom, j0, j1);
+    g.fillStyle = css("--accent"); g.globalAlpha = 0.18; g.fillRect(x(e.obsStart), top, x(e.obsEnd) - x(e.obsStart), bottom - top);
+    g.globalAlpha = 0.35; g.fillRect(x(e.pred.ingress), top, x(e.pred.egress) - x(e.pred.ingress), bottom - top); g.globalAlpha = 1;
+    g.strokeStyle = css("--yellow"); g.setLineDash([2, 3]);
+    [e.protStart, e.protEnd].forEach((t) => { g.beginPath(); g.moveTo(x(t), top); g.lineTo(x(t), bottom); g.stroke(); });
+    g.setLineDash([]);
+    g.strokeStyle = css("--line"); g.fillStyle = css("--muted"); g.font = "11px Segoe UI, system-ui, sans-serif"; g.textAlign = "right";
+    for (const a of [0, 30, 60, 90]) { g.globalAlpha = 0.6; g.beginPath(); g.moveTo(L, y(a)); g.lineTo(w - R, y(a)); g.stroke(); g.globalAlpha = 1; g.fillText(a + "°", L - 4, y(a) + 4); }
+    hourTicks(g, x, j0, j1, top, bottom, h - 8);
+    const i0 = Math.max(0, Core.indexOf(n, j0)), i1 = Math.min(n.n - 1, Core.indexOf(n, j1));
+    const line = (arr, color, dash, width) => { g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash); g.beginPath(); for (let i = i0; i <= i1; i++) { const X = x(n.jd[i]), Y = y(arr(i)); i === i0 ? g.moveTo(X, Y) : g.lineTo(X, Y); } g.stroke(); g.setLineDash([]); g.lineWidth = 1; };
+    line((i) => Core.horizonLimit(tr.az[i], S.cfg), css("--bad"), [6, 4], 1.5);
+    line((i) => n.moonAlt[i], css("--muted"), [2, 4], 1.5);
+    line((i) => tr.alt[i], css("--text"), [], 2.5);
+    if (e.flip.meridian) { g.strokeStyle = css("--muted"); g.setLineDash([4, 4]); g.beginPath(); g.moveTo(x(e.flip.meridian), top); g.lineTo(x(e.flip.meridian), bottom); g.stroke(); g.setLineDash([]); }
+    if (e.flip.flip) { const fx = x(e.flip.flip); g.fillStyle = css("--warn"); g.beginPath(); g.moveTo(fx, bottom - 2); g.lineTo(fx - 6, bottom - 12); g.lineTo(fx + 6, bottom - 12); g.fill(); }
+    g.textAlign = "left"; g.fillStyle = css("--muted");
+    g.fillText("— target   - - horizon   ··· Moon", L + 6, top + 12);
+  }
+
+  function renderDetail() {
+    const e = S.sel, box = $("detail");
+    if (!e) { box.innerHTML = `<div class="empty">Select a transit to see its altitude chart and send it to NINA.</div>`; return; }
+    const p = e.planet, pr = e.pred, inPlan = S.plan.schedule.includes(e);
+    const raH = p.ra / 15, rah = Math.floor(raH), ram = Math.floor((raH - rah) * 60), ras = ((raH - rah) * 60 - ram) * 60;
+    const dd = Math.abs(p.dec), dg = Math.floor(dd), dm = Math.floor((dd - dg) * 60), ds = ((dd - dg) * 60 - dm) * 60;
+    const coord = `${String(rah).padStart(2, "0")}h ${String(ram).padStart(2, "0")}m ${ras.toFixed(1)}s  ${p.dec < 0 ? "−" : "+"}${dg}° ${String(dm).padStart(2, "0")}′ ${ds.toFixed(0)}″`;
+    box.innerHTML = `
+      <h3>${esc(p.name)} ${inPlan ? '<span class="tag plan">in plan</span>' : ""}</h3>
+      <div class="muted">${esc(coord)} (J2000) · V ${p.vmag.toFixed(2)} · depth ${p.depthPpt.toFixed(1)} ppt</div>
+      <div class="kv">
+        <div><b>${hm(pr.ingress)}–${hm(pr.egress)}</b><span>ingress – egress</span></div>
+        <div><b>${hm(pr.tc)}</b><span>mid-transit ±${pr.sigmaMin.toFixed(1)} min</span></div>
+        <div><b>${hm(e.obsStart)}–${hm(e.obsEnd)}</b><span>observe (${e.pre}+${e.post} min baseline)</span></div>
+        <div><b>${pr.staleness.toFixed(3)}</b><span>staleness (target &lt; 0.083)</span></div>
+        <div><b>${e.snr.toFixed(0)}</b><span>predicted SNR</span></div>
+        <div><b>${e.score.toFixed(1)}</b><span>score</span></div>
+        <div><b>${e.minAlt.toFixed(0)}°</b><span>lowest altitude</span></div>
+        <div><b>${e.moonUp ? e.moonSep.toFixed(0) + "°" : "down"}</b><span>Moon separation</span></div>
+        <div><b>${e.flip.status === "in_baseline" ? hm(e.flip.flip) : "none"}</b><span>meridian flip</span></div>
+      </div>
+      ${e.warnings.length ? `<ul class="warns">${e.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+      <canvas id="altCanvas" height="280"></canvas>
+      <div class="row">
+        <button class="primary" id="btnFrame">Frame in NINA</button>
+        <button id="btnSlew">Slew &amp; centre</button>
+        <button id="btnSeqTarget">Set sequence target</button>
+        <button id="btnCopy">Copy coordinates</button>
+        <a href="https://exoplanetarchive.ipac.caltech.edu/overview/${encodeURIComponent(p.host || p.name)}" target="_blank" rel="noopener">Archive page ↗</a>
+      </div>
+      <div class="hint" style="margin-top:8px">Epoch ${pr.epoch} from the catalogue reference · duration ${pr.durMin.toFixed(0)} min · noise ${e.noise.toFixed(2)} ppt/min</div>`;
+    $("btnFrame").onclick = () => ninaFrame(e, false);
+    $("btnSlew").onclick = () => ninaFrame(e, true);
+    $("btnSeqTarget").onclick = () => ninaSetTarget(e);
+    $("btnCopy").onclick = () => { navigator.clipboard?.writeText(`${p.name}\t${p.ra.toFixed(5)}\t${p.dec.toFixed(5)}`).then(() => toast("Copied name, RA and Dec (degrees, J2000).")).catch(() => toast("Clipboard not available.")); };
+    requestAnimationFrame(() => drawAltChart(e));
+  }
+  function select(e) { S.sel = e; const i = S.plan.events.indexOf(e); renderNight(); const tr = $("rankTable").querySelector(`tr[data-i="${i}"]`); tr?.scrollIntoView({ block: "nearest" }); }
+
+  // ------------------------------------------------------------------ exports
+  function planJSON() {
+    const P = S.plan, n = P.night;
+    return JSON.stringify({ generated_utc: new Date().toISOString(), app: "transit-planner", site: S.cfg.site, night: S.date,
+      dark_start_utc: Core.isoUTC(n.darkStart), dark_end_utc: Core.isoUTC(n.darkEnd), catalogue: S.catMeta,
+      events: P.events.map(Core.eventToJSON), schedule: P.schedule.map((e) => e.planet.name), rejected: P.rejected }, null, 2);
+  }
+  function planCSV() {
+    const cols = ["planet", "vmag", "depth_ppt", "obs_start_utc", "ingress_utc", "tc_utc", "egress_utc", "obs_end_utc", "tc_sigma_min", "staleness", "snr", "min_alt_deg", "score", "ra_deg", "dec_deg"];
+    const rows = S.plan.events.map(Core.eventToJSON).map((o) => cols.map((c) => (typeof o[c] === "string" && o[c].includes(",") ? `"${o[c]}"` : o[c])).join(","));
+    return [cols.join(","), ...rows].join("\n");
+  }
+
+  // ------------------------------------------------------------------ week
+  async function planWeek() {
+    if (!siteReady() || !S.planets.length) { toast("Set your site and load a catalogue first."); return; }
+    const nNights = +$("weekNights").value, tb = $("weekTable").querySelector("tbody"), prog = $("weekProg");
+    $("btnWeek").disabled = true; prog.classList.add("on"); tb.innerHTML = "";
+    const rows = [];
+    for (let k = 0; k < nNights; k++) {
+      const d = Core.addDays(S.date, k);
+      const key = d + JSON.stringify(S.cfg) + S.planets.length;
+      let P = S.weekCache.get(key);
+      if (!P) { await new Promise((r) => setTimeout(r, 0)); P = Core.planNight(S.planets, d, S.cfg); S.weekCache.set(key, P); }
+      prog.firstElementChild.style.width = `${(100 * (k + 1)) / nNights}%`;
+      rows.push({ d, P, value: P.schedule.reduce((a, e) => a + e.score, 0) });
+    }
+    const best = Math.max(...rows.map((r) => r.value));
+    tb.innerHTML = rows.map(({ d, P, value }) => {
+      const n = P.night, b = P.events[0];
+      const dayName = new Date(d + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short", timeZone: "UTC" });
+      return `<tr data-d="${d}"><td>${dayName}</td><td>${n.darkStart ? ((n.darkEnd - n.darkStart) * 24).toFixed(1) : "0"}</td><td>${Math.round(n.moonIllum[Math.floor(n.n / 2)] * 100)}%</td><td>${P.events.length}</td><td>${b ? esc(b.planet.name) : "–"}</td><td>${b ? b.score.toFixed(1) : "–"}</td><td style="text-align:left;white-space:normal">${P.schedule.map((e) => `${hm(e.obsStart)} ${esc(e.planet.name)}`).join(" · ") || "–"}</td><td class="${value === best && value > 0 ? "best" : ""}">${value.toFixed(0)}${value === best && value > 0 ? " ★" : ""}</td></tr>`;
+    }).join("");
+    prog.classList.remove("on"); $("btnWeek").disabled = false;
+  }
+
+  // ------------------------------------------------------------------ settings
+  const FIELDS = [
+    ["Site", [["site.name", "Name", "text"], ["site.latitude", "Latitude (° N)", "number", 0.0001], ["site.longitude", "Longitude (° E, west negative)", "number", 0.0001], ["site.elevation_m", "Elevation (m)", "number", 1], ["site.timezone", "Time zone", "text"]]],
+    ["Horizon", [["horizon.min_altitude_deg", "Minimum altitude, all directions (°)", "number", 1], ["horizon.mask", "Obstructions: one “azimuth altitude” pair per line (optional)", "mask"]]],
+    ["Night & transit", [["night.sun_max_altitude_deg", "Dark when Sun below (°)", "select", [-12, -15, -18]], ["transit.baseline_ideal_min", "Ideal baseline each side (min)", "number", 5], ["transit.baseline_min_min", "Minimum baseline each side (min)", "number", 5], ["moon.min_separation_deg", "Minimum Moon separation (°)", "number", 1]]],
+    ["Mount (meridian flip)", [["mount.flip_minutes_after_meridian_min", "Flip from (min after meridian)", "number", 1], ["mount.flip_minutes_after_meridian_max", "Must flip by (min after meridian)", "number", 1], ["mount.flip_duration_min", "Flip + recentre takes (min)", "number", 1], ["transit.flip_guard_min", "Keep flip this far from transit (min)", "number", 1]]],
+    ["Photometry (calibrate after first transit)", [["photometry.aperture_cm", "Aperture (cm)", "number", 0.1], ["photometry.ref_vmag", "Reference V mag", "number", 0.1], ["photometry.ref_ppt_per_min", "Noise at reference mag (ppt/min)", "number", 0.1], ["photometry.noise_floor_ppt_per_min", "Systematics floor (ppt/min)", "number", 0.1], ["photometry.min_transit_snr", "Minimum transit SNR", "number", 1], ["photometry.vmag_bright_limit", "Brightest host V", "number", 0.1], ["photometry.vmag_faint_limit", "Faintest host V", "number", 0.1]]],
+    ["NINA & catalogue", [["app.ninaHost", "NINA host", "text"], ["app.ninaPort", "NINA Advanced API port", "number", 1], ["app.seqIndex", "Sequence target container index", "number", 1], ["app.mirrorURL", "Catalogue mirror URL", "text"]]],
+  ];
+  const getPath = (o, p) => p.split(".").reduce((a, k) => a?.[k], o);
+  const setPath = (o, p, v) => { const ks = p.split("."); const last = ks.pop(); ks.reduce((a, k) => (a[k] ??= {}), o)[last] = v; };
+  const root = () => JSON.parse(JSON.stringify({ ...S.cfg, app: S.app }));
+  function renderSettings() {
+    const r = root();
+    $("settingsForm").innerHTML = FIELDS.map(([title, fs]) => `<fieldset><legend>${title}</legend>${fs.map(([path, label, type, extra]) => {
+      const v = getPath(r, path), id = "f_" + path.replace(/\./g, "_");
+      if (type === "mask") return `<label class="wide">${label}<textarea id="${id}" placeholder="e.g.\n90 45\n180 30">${(v || []).map((p) => p.join(" ")).join("\n")}</textarea></label>`;
+      if (type === "select") return `<label>${label}<select id="${id}">${extra.map((o) => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select></label>`;
+      return `<label>${label}<input id="${id}" type="${type}" ${extra ? `step="${extra}"` : ""} value="${esc(v ?? "")}"></label>`;
+    }).join("")}</fieldset>`).join("");
+  }
+  function saveSettings() {
+    const r = root(); let bad = null;
+    for (const [, fs] of FIELDS) for (const [path, label, type] of fs) {
+      const el = $("f_" + path.replace(/\./g, "_")); let v = el.value.trim();
+      if (type === "number" || type === "select") { v = v === "" ? null : Number(v); if (v != null && !Number.isFinite(v)) bad = label; }
+      if (type === "mask") { v = v.split(/\n|;/).map((l) => l.trim()).filter(Boolean).map((l) => l.split(/[\s,:]+/).map(Number)); if (v.some((p) => p.length !== 2 || p.some((x) => !Number.isFinite(x)))) bad = label; }
+      setPath(r, path, v);
+    }
+    if (bad) { toast(`Check “${esc(bad)}”.`, 5000); return false; }
+    if (r.site.latitude != null && (r.site.latitude < -90 || r.site.latitude > 90)) { toast("Latitude must be between −90 and 90."); return false; }
+    try { Intl.DateTimeFormat("en-GB", { timeZone: r.site.timezone }); } catch { toast("Unknown time zone – use a name like Europe/London."); return false; }
+    S.app = r.app; delete r.app; S.cfg = Core.mergeConfig(Core.DEFAULTS, r);
+    store.set("cfg", S.cfg); store.set("app", S.app); S.weekCache.clear();
+    renderCatalog(); replan(); toast("Settings saved."); return true;
+  }
+
+  // ------------------------------------------------------------------ NINA
+  function ninaURL(path, params = {}) {
+    const q = new URLSearchParams(); for (const [k, v] of Object.entries(params)) if (v !== "" && v != null) q.set(k, v);
+    const qs = q.toString(); return `http://${S.app.ninaHost || "localhost"}:${S.app.ninaPort || 1888}/v2/api${path}${qs ? "?" + qs : ""}`;
+  }
+  function setNinaPill(state, text) { $("ninaDot").className = "dot" + (state === "ok" ? " live" : state === "bad" ? " bad" : state === "blind" ? " demo" : ""); $("ninaText").textContent = text; }
+  async function ninaTest(quiet) {
+    try {
+      const j = await (await fetch(ninaURL("/version"), { cache: "no-store" })).json();
+      S.nina = { mode: "cors", version: j.Response ?? "" }; setNinaPill("ok", `NINA: connected (API ${S.nina.version})`); return true;
+    } catch {
+      try { await fetch(ninaURL("/version"), { mode: "no-cors", cache: "no-store" }); S.nina = { mode: "blind" }; setNinaPill("blind", "NINA: reachable, replies blocked"); if (!quiet) toast("NINA answered, but the browser can't read its replies. Commands will still be sent; importing settings needs the single-file version.", 8000); return true; }
+      catch { S.nina = { mode: null }; setNinaPill("bad", "NINA: not reachable"); if (!quiet) toast(`Can't reach NINA at ${esc(S.app.ninaHost)}:${S.app.ninaPort}. Is NINA running with the Advanced API plugin enabled?`, 8000); return false; }
+    }
+  }
+  async function ninaCall(path, params) {
+    if (!S.nina.mode && !(await ninaTest())) return null;
+    if (S.nina.mode === "blind") { await fetch(ninaURL(path, params), { mode: "no-cors", cache: "no-store" }); return { Success: true, blind: true }; }
+    const j = await (await fetch(ninaURL(path, params), { cache: "no-store" })).json();
+    if (!j.Success) throw new Error(j.Error || "NINA refused the request");
+    return j;
+  }
+  async function ninaFrame(e, slew) {
+    const p = e.planet;
+    try {
+      if (slew && !(await confirmDlg(`Slew the mount to <b>${esc(p.name)}</b> and centre it with a plate solve?`))) return;
+      if (!(await ninaCall("/framing/set-coordinates", { RAangle: p.ra, DecAngle: p.dec }))) return;
+      if (slew) { await ninaCall("/framing/slew", { slew_option: "Center" }); toast(`Slewing to ${esc(p.name)} and centring…`); }
+      else toast(`${esc(p.name)} sent to NINA's Framing Assistant.`);
+    } catch (err) { toast(`NINA: ${esc(err.message)}. The Framing Assistant must have been opened once this session.`, 8000); }
+  }
+  async function ninaSetTarget(e) {
+    const p = e.planet;
+    try {
+      if (await ninaCall("/sequence/set-target", { name: p.name, ra: p.ra, dec: p.dec, rotation: 0, index: S.app.seqIndex })) toast(`Sequence target #${S.app.seqIndex} set to ${esc(p.name)}.`);
+    } catch (err) { toast(`NINA: ${esc(err.message)}. Load a sequence with a target container in NINA first.`, 8000); }
+  }
+  async function ninaImport() {
+    if (!(await ninaTest())) return;
+    if (S.nina.mode !== "cors") { toast("The browser can't read NINA's replies here, so settings can't be imported. Use the single-file version or enter them by hand.", 8000); return; }
+    try {
+      const prof = (await ninaCall("/profile/show", { active: true })).Response;
+      const a = prof.AstrometrySettings || {}, m = prof.MeridianFlipSettings || {};
+      const changes = [];
+      if (Number.isFinite(a.Latitude) && Number.isFinite(a.Longitude)) { S.cfg.site.latitude = a.Latitude; S.cfg.site.longitude = a.Longitude; changes.push(`site ${a.Latitude.toFixed(3)}, ${a.Longitude.toFixed(3)}`); }
+      if (Number.isFinite(a.Elevation)) S.cfg.site.elevation_m = a.Elevation;
+      if (Number.isFinite(m.MinutesAfterMeridian)) { S.cfg.mount.flip_minutes_after_meridian_min = m.MinutesAfterMeridian; changes.push(`flip ${m.MinutesAfterMeridian}–${m.MaxMinutesAfterMeridian} min`); }
+      if (Number.isFinite(m.MaxMinutesAfterMeridian)) S.cfg.mount.flip_minutes_after_meridian_max = m.MaxMinutesAfterMeridian;
+      try {
+        const hz = (await ninaCall("/profile/horizon")).Response;
+        if (hz && hz.Azimuths && hz.Azimuths.length) {
+          const step = Math.max(1, Math.ceil(hz.Azimuths.length / 72));
+          S.cfg.horizon.mask = hz.Azimuths.filter((_, i) => i % step === 0).map((az, i) => [Math.round(az * 10) / 10, Math.round(hz.Altitudes[i * step] * 10) / 10]);
+          changes.push(`horizon (${S.cfg.horizon.mask.length} points)`);
+        }
+      } catch { /* no horizon file in profile */ }
+      store.set("cfg", S.cfg); S.weekCache.clear(); renderSettings(); renderCatalog(); replan();
+      toast(changes.length ? `Imported from NINA: ${changes.join(", ")}.` : "NINA's profile had nothing to import.", 6000);
+    } catch (err) { toast(`Couldn't read NINA's profile: ${esc(err.message)}`, 7000); }
+  }
+
+  // ------------------------------------------------------------------ wiring
+  function showTab(t) {
+    document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
+    document.querySelectorAll("main section").forEach((s) => s.classList.toggle("active", s.id === "tab-" + t));
+    if (t === "settings") renderSettings();
+    if (t === "tonight") requestAnimationFrame(() => S.plan && (drawGantt(), S.sel && drawAltChart(S.sel)));
+  }
+  function setNightMode(on) { document.documentElement.classList.toggle("night", on); store.set("night", on); $("btnNight").setAttribute("aria-pressed", on); if (S.plan) { drawGantt(); if (S.sel) drawAltChart(S.sel); } }
+
+  function init() {
+    document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
+    $("btnNight").onclick = () => setNightMode(!document.documentElement.classList.contains("night"));
+    $("btnNight").setAttribute("aria-pressed", document.documentElement.classList.contains("night"));
+    $("nightDate").onchange = () => $("nightDate").value && setDate($("nightDate").value);
+    $("btnPrev").onclick = () => setDate(Core.addDays(S.date, -1));
+    $("btnNext").onclick = () => setDate(Core.addDays(S.date, 1));
+    $("btnToday").onclick = () => setDate(defaultDate());
+    $("catPill").onclick = () => showTab("catalog");
+    $("ninaPill").onclick = () => ninaTest(false);
+    $("btnFetchNasa").onclick = () => fetchCatalog(Core.tapURL(siteReady() ? S.cfg.site.latitude - (90 - Core.minHorizon(S.cfg)) : -90), "NASA Exoplanet Archive");
+    $("btnFetchMirror").onclick = () => fetchCatalog(S.app.mirrorURL, "mirror");
+    $("btnImport").onclick = () => $("fileCSV").click();
+    $("fileCSV").onchange = (ev) => ev.target.files[0] && importFile(ev.target.files[0]);
+    $("btnDemo").onclick = () => { loadCatalogText(Core.demoCatalog(), { source: "demo", demo: true, date: Date.now() }, false); showTab("tonight"); };
+    const drop = $("drop");
+    drop.ondragover = (ev) => { ev.preventDefault(); drop.classList.add("over"); };
+    drop.ondragleave = () => drop.classList.remove("over");
+    drop.ondrop = (ev) => { ev.preventDefault(); drop.classList.remove("over"); const f = ev.dataTransfer.files[0]; if (f) importFile(f); };
+    $("btnSave").onclick = saveSettings;
+    $("btnNinaImport").onclick = ninaImport;
+    $("btnWeek").onclick = planWeek;
+    $("btnExportJSON").onclick = () => S.plan && download(`transit-plan-${S.date}.json`, planJSON(), "application/json");
+    $("btnExportCSV").onclick = () => S.plan && download(`transit-plan-${S.date}.csv`, planCSV(), "text/csv");
+    $("rankTable").querySelector("tbody").onclick = (ev) => { const tr = ev.target.closest("tr[data-i]"); if (tr) select(S.plan.events[+tr.dataset.i]); };
+    $("weekTable").querySelector("tbody").onclick = (ev) => { const tr = ev.target.closest("tr[data-d]"); if (tr) { setDate(tr.dataset.d); showTab("tonight"); } };
+    $("ganttCanvas").onclick = (ev) => { const r = ev.target.getBoundingClientRect(), y = ev.clientY - r.top; const hit = S.ganttHits.find((h) => y >= h.y0 && y <= h.y1); if (hit) select(hit.e); };
+    $("needSetup").onclick = (ev) => {
+      const b = ev.target.closest("button"); if (!b) return;
+      if (b.dataset.go) showTab(b.dataset.go);
+      if (b.dataset.act === "nasa") $("btnFetchNasa").click();
+      if (b.dataset.act === "demo") $("btnDemo").click();
+      if (b.dataset.act === "ninaImport") ninaImport();
+      if (b.id === "btnGeo") navigator.geolocation ? navigator.geolocation.getCurrentPosition((pos) => {
+        S.cfg.site.latitude = Math.round(pos.coords.latitude * 1e4) / 1e4; S.cfg.site.longitude = Math.round(pos.coords.longitude * 1e4) / 1e4;
+        store.set("cfg", S.cfg); renderCatalog(); replan(); toast("Site set from this device's location – check it in Settings.");
+      }, () => toast("Location not available – enter it in Settings.")) : toast("Location not available – enter it in Settings.");
+    };
+    document.addEventListener("keydown", (ev) => {
+      if (/INPUT|TEXTAREA|SELECT/.test(ev.target.tagName) || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.key === "ArrowLeft") $("btnPrev").click();
+      else if (ev.key === "ArrowRight") $("btnNext").click();
+      else if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && S.plan && S.plan.events.length) {
+        ev.preventDefault(); const i = S.plan.events.indexOf(S.sel), j = Math.max(0, Math.min(S.plan.events.length - 1, i + (ev.key === "ArrowDown" ? 1 : -1))); select(S.plan.events[j]);
+      } else if (ev.key === "n" || ev.key === "N") $("btnNight").click();
+    });
+    window.addEventListener("resize", () => { clearTimeout(init.rz); init.rz = setTimeout(() => S.plan && (drawGantt(), S.sel && drawAltChart(S.sel)), 150); });
+
+    S.date = defaultDate(); $("nightDate").value = S.date;
+    const saved = (() => { try { return localStorage.getItem("tp.catalog"); } catch { return null; } })();
+    let loaded = false;
+    if (saved && S.catMeta) { try { loadCatalogText(JSON.parse(saved), S.catMeta, false); loaded = true; } catch { /* corrupt cache */ } }
+    if (!loaded) { renderCatalog(); replan(); }
+    ninaTest(true);
+    if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+  document.addEventListener("DOMContentLoaded", init);
+  return { S, Core, replan, setDate, ninaTest, planJSON };
+})();

@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transit Planner</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%230b0d12'/%3E%3Ccircle cx='32' cy='32' r='22' fill='%23ffe14a'/%3E%3Ccircle cx='38' cy='34' r='7' fill='%230b0d12'/%3E%3C/svg%3E">
+<!--__MANIFEST__-->
+<meta name="theme-color" content="#141821">
+<script>try { if (JSON.parse(localStorage.getItem("tp.night"))) document.documentElement.classList.add("night"); } catch (e) {}</script>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0b0d12; --panel:#141821; --panel2:#1b2030; --line:#3a4360; --text:#e6e9f0; --muted:#8d95a8;
+  --accent:#6aa8ff; --good:#3ecf8e; --ok:#c8d84a; --warn:#f0a43a; --bad:#ff5d5d;
+  --cyan:#3fd5e6; --orange:#ff9d3b; --yellow:#ffe14a; --canvasbg:#07090d; --twilight:#121a2c; --dark:#05070b;
+  --primary:#2457c5; --primary-line:#3a6ee0; --primary-hover:#2c63db; --primary-text:#ffffff; --dotoff:#555;
+}
+html.night{
+  --bg:#000; --panel:#0d0000; --panel2:#160000; --line:#3a0000; --text:#ff4a3a; --muted:#a3261c;
+  --accent:#ff6a50; --good:#ff7a5c; --ok:#d9402c; --warn:#b02a1c; --bad:#7a160e;
+  --cyan:#ff5a40; --orange:#c43020; --yellow:#ff8060; --canvasbg:#000; --twilight:#100000; --dark:#000;
+  --primary:transparent; --primary-line:#ff6a50; --primary-hover:#200000; --primary-text:#ff7a5c; --dotoff:#3a0000;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:16px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 14px;cursor:pointer;min-height:40px}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--primary);border-color:var(--primary-line);color:var(--primary-text);font-weight:600}
+button.primary:hover{background:var(--primary-hover)}
+html.night button.primary{border-width:2px}
+button:disabled{opacity:.55;cursor:not-allowed;border-style:dashed;color:var(--muted)}
+button.icon{width:42px;min-width:42px;padding:0}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+header{display:flex;align-items:center;gap:8px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:19px;margin:0 8px 0 0;font-weight:650;white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);font-size:14px;white-space:nowrap;cursor:pointer}
+.pill.stale{border-color:var(--warn)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--dotoff);flex:none}
+.dot.live{background:var(--good);box-shadow:0 0 8px var(--good)}
+.dot.demo{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+.dot.bad{background:var(--bad)}
+.spacer{flex:1}
+.datenav{display:flex;gap:4px;align-items:center}
+.datenav input{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 10px;min-height:40px}
+nav{display:flex;gap:4px;padding:0 16px;background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto}
+nav button{border:none;border-bottom:3px solid transparent;border-radius:0;background:none;padding:12px 16px;color:var(--muted);flex:none}
+nav button.active{color:var(--text);border-bottom-color:var(--accent)}
+main{padding:16px;max-width:1500px;margin:0 auto}
+section{display:none}
+section.active{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:16px}
+.card h2{margin:0 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);font-weight:600;display:flex;gap:10px;align-items:center}
+.card h2 .spacer{flex:1}
+.grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(380px,1fr);gap:16px;align-items:start}
+@media (max-width:1100px){.grid{grid-template-columns:1fr}}
+.grid>*{min-width:0}
+#weekTable td:nth-child(1),#weekTable th:nth-child(1),#weekTable td:nth-child(5),#weekTable th:nth-child(5),#weekTable td:nth-child(7),#weekTable th:nth-child(7){text-align:left}
+.card h2 select{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 10px;min-height:40px;text-transform:none;letter-spacing:0;color:var(--text)}
+@media (max-width:760px){header h1{width:100%} main{padding:10px} .kv{grid-template-columns:repeat(2,1fr)} .summary{gap:8px 14px}}
+.muted{color:var(--muted)} .warn{color:var(--warn)} .good{color:var(--good)} .bad{color:var(--bad)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.summary{display:flex;gap:18px;flex-wrap:wrap;font-size:15px}
+.summary b{font-size:18px;color:var(--text)}
+canvas{display:block;width:100%;background:var(--canvasbg);border-radius:10px}
+.tablewrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+td,th{padding:6px 7px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+th{color:var(--muted);font-weight:600;font-size:13px}
+td:nth-child(2),th:nth-child(2){text-align:left}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:var(--panel2)}
+tbody tr.sel{background:var(--panel2);outline:2px solid var(--accent);outline-offset:-2px}
+.tag{display:inline-block;padding:1px 7px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--muted)}
+.tag.plan{border-color:var(--good);color:var(--good)}
+.tag.flip{border-color:var(--warn);color:var(--warn)}
+.detail h3{margin:0;font-size:24px}
+.kv{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0}
+.kv div{background:var(--panel2);border-radius:8px;padding:8px;text-align:center;font-variant-numeric:tabular-nums}
+.kv div b{display:block;font-size:19px}
+.kv div span{font-size:12px;color:var(--muted)}
+ul.warns{margin:8px 0;padding-left:20px;color:var(--warn)}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+.empty button{margin:6px}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:18px;text-align:center;color:var(--muted);margin-top:10px}
+.drop.over{border-color:var(--accent);color:var(--text)}
+.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+.form fieldset{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0}
+.form legend{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.6px;padding:0 6px}
+.form label{display:grid;grid-template-columns:1fr 150px;gap:10px;align-items:center;margin:7px 0;font-size:15px}
+.form label.wide{grid-template-columns:1fr}
+.form input,.form select,.form textarea{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%}
+.form textarea{min-height:70px;font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.hint{font-size:13px;color:var(--muted)}
+.demo-banner{display:none;background:var(--warn);color:var(--bg);font-weight:700;text-align:center;padding:7px 12px;border-radius:10px;margin-bottom:14px}
+body.demo .demo-banner{display:block}
+.progress{height:8px;background:var(--canvasbg);border-radius:6px;overflow:hidden;margin-top:10px;display:none}
+.progress.on{display:block}
+.progress>div{height:100%;width:0;background:var(--accent)}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:12px 18px;border-radius:10px;display:none;z-index:50;max-width:90vw}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:20px;max-width:520px;width:92vw}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+.help h3{margin:18px 0 6px} .help li{margin:4px 0}
+a{color:var(--accent)}
+footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 20px}
+.best{color:var(--good);font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <h1>Transit Planner</h1>
+  <span class="pill" id="catPill" title="Planet catalogue – click to manage"><span class="dot" id="catDot"></span><span id="catText">No catalogue</span></span>
+  <span class="pill" id="ninaPill" title="NINA Advanced API – click to test"><span class="dot" id="ninaDot"></span><span id="ninaText">NINA: not checked</span></span>
+  <span class="spacer"></span>
+  <div class="datenav">
+    <button class="icon" id="btnPrev" title="Previous night">◀</button>
+    <input type="date" id="nightDate" aria-label="Night of">
+    <button class="icon" id="btnNext" title="Next night">▶</button>
+    <button id="btnToday">Tonight</button>
+  </div>
+  <button class="icon" id="btnNight" title="Red night mode" aria-pressed="false">🌙</button>
+</header>
+<nav>
+  <button data-tab="tonight" class="active">Night plan</button>
+  <button data-tab="week">Week ahead</button>
+  <button data-tab="catalog">Catalogue</button>
+  <button data-tab="settings">Settings</button>
+  <button data-tab="help">Help</button>
+</nav>
+<main>
+  <div class="demo-banner">DEMO DATA – synthetic planets, not real targets. Load the real catalogue on the Catalogue tab.</div>
+
+  <section id="tab-tonight" class="active">
+    <div id="needSetup" class="card empty" style="display:none"></div>
+    <div id="nightBody">
+      <div class="card">
+        <h2>Night <span class="spacer"></span>
+          <button id="btnExportJSON">Download plan (JSON)</button><button id="btnExportCSV">CSV</button></h2>
+        <div class="summary" id="nightSummary"></div>
+        <canvas id="ganttCanvas" height="260"></canvas>
+        <div class="hint" style="margin-top:6px">Bars: baseline (pale) · transit (solid) · timing uncertainty (outline) · ▲ meridian flip. Green outline = in the suggested plan. Click a bar or row for details.</div>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <h2>Observable transits <span class="spacer"></span><span class="muted" id="rankNote" style="text-transform:none;letter-spacing:0"></span></h2>
+          <div class="tablewrap"><table id="rankTable">
+            <thead><tr><th>#</th><th>Planet</th><th>V</th><th title="Transit depth, parts per thousand">Depth</th><th>Ingress–Egress</th><th title="1σ uncertainty of predicted mid-transit, minutes">±Tc</th><th title="±Tc ÷ duration (ExoClock target < 0.083)">Stale</th><th>SNR</th><th>Min alt</th><th title="Meridian flip in baseline">Flip</th><th>Score</th></tr></thead>
+            <tbody></tbody></table></div>
+          <div class="hint" id="rejectNote" style="margin-top:8px"></div>
+        </div>
+        <div class="card detail" id="detail">
+          <div class="empty">Select a transit to see its altitude chart and send it to NINA.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-week">
+    <div class="card">
+      <h2>Week ahead <span class="spacer"></span>
+        <select id="weekNights"><option value="7">7 nights</option><option value="14">14 nights</option></select>
+        <button class="primary" id="btnWeek">Plan</button></h2>
+      <div class="hint">Plans each night from the date in the header. Pick the clearest forecast night from the list, then click it to open that night's plan.</div>
+      <div class="progress" id="weekProg"><div></div></div>
+      <div class="tablewrap"><table id="weekTable"><thead><tr><th>Night</th><th>Dark hours</th><th>Moon</th><th>Transits</th><th>Best target</th><th>Best score</th><th>Suggested plan</th><th>Plan value</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
+  <section id="tab-catalog">
+    <div class="card">
+      <h2>Planet catalogue</h2>
+      <p id="catStatus" class="muted"></p>
+      <div class="row">
+        <button class="primary" id="btnFetchNasa">Update from NASA Exoplanet Archive</button>
+        <button id="btnFetchMirror">Update from mirror</button>
+        <button id="btnImport">Import CSV file…</button>
+        <input type="file" id="fileCSV" accept=".csv,text/csv" hidden>
+        <button id="btnDemo">Use demo data</button>
+      </div>
+      <div class="drop" id="drop">…or drop a CSV from the Exoplanet Archive here</div>
+      <p class="hint">If the browser blocks the direct NASA download, <a id="lnkTap" target="_blank" rel="noopener">open the query in a new tab</a>, save the CSV, and import it. The mirror is a copy the GitHub workflow refreshes weekly.</p>
+    </div>
+  </section>
+
+  <section id="tab-settings">
+    <div class="card">
+      <h2>Settings <span class="spacer"></span><button id="btnNinaImport">Import site, horizon &amp; flip from NINA</button><button class="primary" id="btnSave">Save</button></h2>
+      <div class="form" id="settingsForm"></div>
+    </div>
+  </section>
+
+  <section id="tab-help">
+    <div class="card help">
+      <h2>How to use</h2>
+      <ol>
+        <li><b>Settings:</b> enter your site, or use <i>Import from NINA</i> to read the latitude/longitude, horizon and meridian-flip limits from your active NINA profile.</li>
+        <li><b>Catalogue:</b> update from the NASA Exoplanet Archive (cached on this device; refresh weekly).</li>
+        <li><b>Week ahead:</b> compare the next 7–14 nights against the forecast.</li>
+        <li><b>Night plan:</b> the ranked list and timeline. Select a transit, then <i>Frame in NINA</i> or <i>Set sequence target</i>.</li>
+        <li>After the night: reduce with EXOTIC and submit to AAVSO / ExoClock.</li>
+      </ol>
+      <h3>Reading the numbers</h3>
+      <ul>
+        <li><b>±Tc</b> – 1σ uncertainty of the predicted mid-transit today, propagated from the archive ephemeris.</li>
+        <li><b>Stale</b> – ±Tc ÷ transit duration. ExoClock aims for under 1/12 (0.083). Higher means your timing is worth more.</li>
+        <li><b>SNR</b> – predicted transit signal-to-noise for a 150 mm with your noise settings. Calibrate after your first real light curve.</li>
+        <li><b>Score</b> – 100 × timing value × quality × baseline × Moon factor.</li>
+        <li><b>Flip</b> – ▲ means the meridian flip fits in a baseline; transits that would need a flip mid-transit are left out.</li>
+      </ul>
+      <h3>NINA</h3>
+      <p>Needs the <b>Advanced API</b> plugin with its API enabled (default port 1888). The hosted version may ask permission to reach devices on your local network; allow it. If that's blocked, open the downloaded single-file version instead. <i>Frame in NINA</i> needs the Framing Assistant opened once in the session.</p>
+      <h3>Keyboard</h3>
+      <p><kbd>←</kbd>/<kbd>→</kbd> previous/next night · <kbd>↑</kbd>/<kbd>↓</kbd> move through transits · <kbd>N</kbd> night mode</p>
+    </div>
+  </section>
+  <footer>Transit Planner __APP_VERSION__ · ephemerides: NASA Exoplanet Archive · everything runs in your browser</footer>
+</main>
+<dialog id="dlgConfirm"><p id="confirmText"></p><div class="row" style="justify-content:flex-end"><button id="btnConfirmNo">Cancel</button><button class="primary" id="btnConfirmOk">Go</button></div></dialog>
+<div class="toast" id="toast"></div>
+<script>
+/*__CORE__*/
+</script>
+<script>
+/*__APP__*/
+</script>
+</body>
+</html>

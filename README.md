@@ -1,0 +1,62 @@
+# Transit Planner
+
+A browser-based planner for **exoplanet transit-timing observations** (NASA Exoplanet Watch / ESA Ariel ExoClock), built around a Sky-Watcher Quattro 150P + ToupTek ATR585M on an HEQ5 Pro, working alongside NINA.
+
+* **Night plan:** ranks tonight's observable transits by how stale each ephemeris is and how good your light curve is likely to be. Includes a timeline of every candidate and a suggested set that doesn't overlap.
+* **Altitude chart** for each transit, showing darkness, your horizon, the Moon, the transit and its timing uncertainty, the meridian, and when the mount will flip.
+* **HEQ5 meridian-flip handling:** the flip is scheduled into a baseline, and transits that would need a flip mid-transit are left out.
+* **Week ahead:** compares the next 7–14 nights so you can match them against the forecast.
+* **NINA integration** (Advanced API plugin):
+  * import your site, horizon and meridian-flip settings from the active profile
+  * send a target to the Framing Assistant
+  * slew and centre
+  * set the target of the loaded sequence
+* **Exports:** the night plan as JSON (input for the next phase, sequence generation) or CSV.
+* **Catalogue:** the NASA Exoplanet Archive, downloaded directly, from a mirror this repo refreshes weekly, or by CSV import. It's cached on the device.
+* Red night theme, keyboard shortcuts (← → nights, ↑ ↓ transits, N night mode), demo mode, works offline once installed.
+
+Everything runs locally in the browser.
+
+**Live app:** https://dan-01.github.io/transit-planner/, or download [`Transit-Planner.html`](Transit-Planner.html) and open it directly. The single file is the most reliable option for NINA control.
+
+## First run
+1. **Settings → Import site, horizon & flip from NINA** (with NINA running and the Advanced API enabled), or type your latitude and longitude. *Minimum altitude* applies in every direction. The horizon mask raises it wherever trees or houses block the view.
+2. **Catalogue → Update from NASA Exoplanet Archive.** If the browser blocks it, use *Update from mirror*, or open the query link, save the CSV and import it.
+3. **Night plan:** pick a transit, then *Frame in NINA* or *Set sequence target*.
+
+## Accuracy
+`core.js` is self-contained (no libraries) and is tested against astropy:
+
+| Quantity | Error |
+|---|---|
+| Sun altitude | ≤ 0.01° |
+| Moon altitude | ≤ 0.03° |
+| Star altitude | ≤ 0.01° |
+| Predicted mid-transit (BJD_TDB → UTC) | ≤ 2 s |
+
+It also gives the same results as the Python reference planner in `source/reference/cnp`.
+
+## Hosting on GitHub Pages
+*Settings → Pages*: deploy from branch **main**, folder **/ (root)**. Then run the **refresh catalogue** workflow once (*Actions → refresh catalogue → Run workflow*) to create `catalog.csv`. After that it refreshes every Monday.
+
+## NINA control from the hosted version
+NINA's Advanced API runs on `http://localhost:1888`. Chrome and Edge may ask for permission before a website can talk to devices on your local network; allow it when prompted. If it's blocked, use the downloaded single-file version.
+
+## Development
+Source is in [`source/`](source):
+
+* `src/core.js`: astronomy and planning (also loads in Node)
+* `src/app.js`: UI
+* `src/template.html`: page template
+
+Run `python3 source/build.py` to write `source/dist/`, then copy `dist/Transit-Planner.html` and `dist/site/*` to the repo root to publish.
+
+Run the tests with `bash source/test/run_all.sh`. It covers:
+
+* core accuracy and parity in Node
+* the Python reference tests
+* Playwright UI tests against a mock NINA
+
+GitHub Actions runs the same script on every push and checks that the published root files match the source.
+
+`source/reference/cnp` is the original Python command-line planner (`python -m cnp plan`). It also generates the astropy reference data (`source/test/gen_reference.py`).

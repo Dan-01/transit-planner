@@ -1,0 +1,458 @@
+/* Transit Planner – core: self-contained astronomy + transit planning.
+   No dependencies. Works in the browser (window.Core) and Node (module.exports).
+   Accuracy targets (checked against astropy in test/run.js): Sun alt ±0.05°, Moon ±0.3°,
+   star alt ±0.05°, predicted mid-transit ±10 s. Plenty for scheduling. */
+(function (root) {
+  "use strict";
+  const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+  const TT_MINUS_UTC = 69.184;          // seconds (no leap seconds since 2017)
+  const AU_LIGHT_SEC = 499.00478384;    // light time for 1 AU
+  const MS_PER_DAY = 86400000, JD_UNIX = 2440587.5;
+  const MAX_SIGMA_PAD_MIN = 90;
+
+  const sin = (d) => Math.sin(d * D2R), cos = (d) => Math.cos(d * D2R);
+  const norm360 = (d) => ((d % 360) + 360) % 360;
+  const norm180 = (d) => ((((d + 180) % 360) + 360) % 360) - 180;
+
+  // ------------------------------------------------------------------ time
+  const jdFromMs = (ms) => ms / MS_PER_DAY + JD_UNIX;
+  const msFromJd = (jd) => (jd - JD_UNIX) * MS_PER_DAY;
+  const ttFromUtc = (jd) => jd + TT_MINUS_UTC / 86400;
+  const utcFromTt = (jd) => jd - TT_MINUS_UTC / 86400;
+
+  /** Greenwich mean sidereal time, degrees (Meeus 12.4). jd in UT. */
+  function gmstDeg(jdUT) {
+    const T = (jdUT - 2451545.0) / 36525;
+    return norm360(280.46061837 + 360.98564736629 * (jdUT - 2451545.0) + 0.000387933 * T * T - (T * T * T) / 38710000);
+  }
+  const lstDeg = (jdUT, lonDeg) => norm360(gmstDeg(jdUT) + lonDeg);
+
+  function obliquityDeg(T) { return 23.439291111 - 0.0130041667 * T - 1.6389e-7 * T * T + 5.0361e-7 * T * T * T; }
+
+  function eclToEq(lamDeg, betDeg, epsDeg) {
+    const ra = Math.atan2(sin(lamDeg) * cos(epsDeg) - Math.tan(betDeg * D2R) * sin(epsDeg), cos(lamDeg)) * R2D;
+    const dec = Math.asin(sin(betDeg) * cos(epsDeg) + cos(betDeg) * sin(epsDeg) * sin(lamDeg)) * R2D;
+    return { ra: norm360(ra), dec };
+  }
+
+  /** Apparent geocentric Sun (Meeus ch. 25, ~0.01°). jd in TT. */
+  function sunPosition(jdTT) {
+    const T = (jdTT - 2451545.0) / 36525;
+    const L0 = norm360(280.46646 + 36000.76983 * T + 0.0003032 * T * T);
+    const M = norm360(357.52911 + 35999.05029 * T - 0.0001537 * T * T);
+    const e = 0.016708634 - 0.000042037 * T - 0.0000001267 * T * T;
+    const C = (1.914602 - 0.004817 * T - 0.000014 * T * T) * sin(M) + (0.019993 - 0.000101 * T) * sin(2 * M) + 0.000289 * sin(3 * M);
+    const trueLon = L0 + C, v = M + C;
+    const R = (1.000001018 * (1 - e * e)) / (1 + e * cos(v));
+    const omega = 125.04 - 1934.136 * T;
+    const lam = trueLon - 0.00569 - 0.00478 * sin(omega);
+    const eps = obliquityDeg(T) + 0.00256 * cos(omega);
+    const eq = eclToEq(lam, 0, eps);
+    return { ra: eq.ra, dec: eq.dec, lam: norm360(lam), R, eps, trueLon };
+  }
+
+  // Moon: main periodic terms of Meeus ch. 47 (Table 47.A/B, largest terms).
+  const MOON_LR = [ // D, M, M', F, sumL (1e-6 deg), sumR (km*1e-3 → we use km)
+    [0, 0, 1, 0, 6288774, -20905355], [2, 0, -1, 0, 1274027, -3699111], [2, 0, 0, 0, 658314, -2955968],
+    [0, 0, 2, 0, 213618, -569925], [0, 1, 0, 0, -185116, 48888], [0, 0, 0, 2, -114332, -3149],
+    [2, 0, -2, 0, 58793, 246158], [2, -1, -1, 0, 57066, -152138], [2, 0, 1, 0, 53322, -170733],
+    [2, -1, 0, 0, 45758, -204586], [0, 1, -1, 0, -40923, -129620], [1, 0, 0, 0, -34720, 108743],
+    [0, 1, 1, 0, -30383, 104755], [2, 0, 0, -2, 15327, 10321], [0, 0, 1, 2, -12528, 0],
+    [0, 0, 1, -2, 10980, 79661], [4, 0, -1, 0, 10675, -34782], [0, 0, 3, 0, 10034, -23210],
+    [4, 0, -2, 0, 8548, -21636], [2, 1, -1, 0, -7888, 24208], [2, 1, 0, 0, -6766, 30824],
+    [1, 0, -1, 0, -5163, -8379], [1, 1, 0, 0, 4987, -16675], [2, -1, 1, 0, 4036, -12831],
+    [2, 0, 2, 0, 3994, -10445], [4, 0, 0, 0, 3861, -11650], [2, 0, -3, 0, 3665, 14403],
+    [0, 1, -2, 0, -2689, -7003], [2, 0, -1, 2, -2602, 0], [2, -1, -2, 0, 2390, 10056],
+  ];
+  const MOON_B = [
+    [0, 0, 0, 1, 5128122], [0, 0, 1, 1, 280602], [0, 0, 1, -1, 277693], [2, 0, 0, -1, 173237],
+    [2, 0, -1, 1, 55413], [2, 0, -1, -1, 46271], [2, 0, 0, 1, 32573], [0, 0, 2, 1, 17198],
+    [2, 0, 1, -1, 9266], [0, 0, 2, -1, 8822], [2, -1, 0, -1, 8216], [2, 0, -2, -1, 4324],
+    [2, 0, 1, 1, 4200], [2, 1, 0, -1, -3359], [2, -1, -1, 1, 2463], [2, -1, 0, 1, 2211],
+  ];
+  /** Geocentric Moon (~0.1°). jd in TT. Returns ra/dec of date and distance km. */
+  function moonPosition(jdTT) {
+    const T = (jdTT - 2451545.0) / 36525;
+    const Lp = norm360(218.3164477 + 481267.88123421 * T - 0.0015786 * T * T);
+    const D = norm360(297.8501921 + 445267.1114034 * T - 0.0018819 * T * T);
+    const M = norm360(357.5291092 + 35999.0502909 * T - 0.0001536 * T * T);
+    const Mp = norm360(134.9633964 + 477198.8675055 * T + 0.0087414 * T * T);
+    const F = norm360(93.272095 + 483202.0175233 * T - 0.0036539 * T * T);
+    const E = 1 - 0.002516 * T - 0.0000074 * T * T;
+    let sl = 0, sr = 0, sb = 0;
+    for (const [d, m, mp, f, l, r] of MOON_LR) {
+      const arg = d * D + m * M + mp * Mp + f * F;
+      const ef = Math.abs(m) === 1 ? E : Math.abs(m) === 2 ? E * E : 1;
+      sl += l * ef * sin(arg); sr += r * ef * cos(arg);
+    }
+    for (const [d, m, mp, f, b] of MOON_B) {
+      const ef = Math.abs(m) === 1 ? E : Math.abs(m) === 2 ? E * E : 1;
+      sb += b * ef * sin(d * D + m * M + mp * Mp + f * F);
+    }
+    const A1 = 119.75 + 131.849 * T, A2 = 53.09 + 479264.29 * T, A3 = 313.45 + 481266.484 * T;
+    sl += 3958 * sin(A1) + 1962 * sin(Lp - F) + 318 * sin(A2);
+    sb += -2235 * sin(Lp) + 382 * sin(A3) + 175 * sin(A1 - F) + 175 * sin(A1 + F) + 127 * sin(Lp - Mp) - 115 * sin(Lp + Mp);
+    const lam = Lp + sl / 1e6, bet = sb / 1e6, dist = 385000.56 + sr / 1000;
+    const eq = eclToEq(lam, bet, obliquityDeg(T));
+    return { ra: eq.ra, dec: eq.dec, dist };
+  }
+
+  /** Precess J2000 RA/Dec (deg) to the equinox of date (Meeus 21.2). */
+  function precess(raDeg, decDeg, jdTT) {
+    const T = (jdTT - 2451545.0) / 36525;
+    const z1 = (2306.2181 * T + 0.30188 * T * T + 0.017998 * T * T * T) / 3600;
+    const z2 = (2306.2181 * T + 1.09468 * T * T + 0.018203 * T * T * T) / 3600;
+    const th = (2004.3109 * T - 0.42665 * T * T - 0.041833 * T * T * T) / 3600;
+    const A = cos(decDeg) * sin(raDeg + z1);
+    const B = cos(th) * cos(decDeg) * cos(raDeg + z1) - sin(th) * sin(decDeg);
+    const C = sin(th) * cos(decDeg) * cos(raDeg + z1) + cos(th) * sin(decDeg);
+    return { ra: norm360(Math.atan2(A, B) * R2D + z2), dec: Math.asin(Math.max(-1, Math.min(1, C))) * R2D };
+  }
+
+  function altAz(raDeg, decDeg, lst, latDeg) {
+    const H = lst - raDeg;
+    const sa = sin(latDeg) * sin(decDeg) + cos(latDeg) * cos(decDeg) * cos(H);
+    const alt = Math.asin(Math.max(-1, Math.min(1, sa))) * R2D;
+    const az = Math.atan2(-cos(decDeg) * sin(H), cos(latDeg) * sin(decDeg) - sin(latDeg) * cos(decDeg) * cos(H)) * R2D;
+    return { alt, az: norm360(az), ha: norm180(H) / 15 };
+  }
+
+  function angSep(ra1, dec1, ra2, dec2) {
+    const c = sin(dec1) * sin(dec2) + cos(dec1) * cos(dec2) * cos(ra1 - ra2);
+    return Math.acos(Math.max(-1, Math.min(1, c))) * R2D;
+  }
+
+  /** BJD_TDB of an event → JD(UTC) when it is seen at Earth. Earth position from the
+      Sun's apparent position (heliocentric ≈ barycentric to a few seconds). */
+  function bjdToUtcJd(bjd, raJ2000, decJ2000) {
+    let jdTT = bjd;
+    for (let i = 0; i < 2; i++) {
+      const s = sunPosition(jdTT);
+      const t = precess(raJ2000, decJ2000, jdTT);
+      // Earth's heliocentric unit vector points away from the Sun's geocentric direction.
+      const ex = -cos(s.dec) * cos(s.ra), ey = -cos(s.dec) * sin(s.ra), ez = -sin(s.dec);
+      const nx = cos(t.dec) * cos(t.ra), ny = cos(t.dec) * sin(t.ra), nz = sin(t.dec);
+      const ltt = AU_LIGHT_SEC * s.R * (ex * nx + ey * ny + ez * nz);
+      jdTT = bjd - ltt / 86400;
+    }
+    return utcFromTt(jdTT);
+  }
+
+  // ------------------------------------------------------------------ time zones
+  function tzOffsetMs(ms, tz) {
+    const f = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+    const asUTC = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second);
+    return asUTC - Math.floor(ms / 1000) * 1000;
+  }
+  /** UTC ms of local wall-clock time in tz. */
+  function localToUtcMs(y, mo, d, h, mi, tz) {
+    const guess = Date.UTC(y, mo - 1, d, h, mi);
+    let ms = guess - tzOffsetMs(guess, tz);
+    ms = guess - tzOffsetMs(ms, tz);
+    return ms;
+  }
+  function fmtLocal(jd, tz, withDate) {
+    const o = { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+    if (withDate) Object.assign(o, { weekday: "short", day: "2-digit", month: "short" });
+    return new Intl.DateTimeFormat("en-GB", o).format(new Date(msFromJd(jd)));
+  }
+  const isoUTC = (jd) => (jd == null ? null : new Date(Math.round(msFromJd(jd) / 1000) * 1000).toISOString().replace(".000Z", "Z"));
+  function addDays(dateStr, n) {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+  }
+  function todayIn(tz) {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+    return `${p.year}-${p.month}-${p.day}`;
+  }
+
+  // ------------------------------------------------------------------ config
+  const DEFAULTS = {
+    site: { name: "Garden", latitude: null, longitude: null, elevation_m: 50, timezone: "Europe/London" },
+    horizon: { min_altitude_deg: 40, mask: [] },
+    night: { sun_max_altitude_deg: -12, sample_minutes: 2 },
+    transit: { baseline_ideal_min: 60, baseline_min_min: 30, flip_guard_min: 15 },
+    mount: { flip_minutes_after_meridian_min: 5, flip_minutes_after_meridian_max: 15, flip_duration_min: 5 },
+    moon: { min_separation_deg: 30 },
+    photometry: { aperture_cm: 15, ref_vmag: 11.0, ref_ppt_per_min: 2.0, noise_floor_ppt_per_min: 0.8, min_transit_snr: 15, vmag_bright_limit: 7.0, vmag_faint_limit: 14.0 },
+  };
+  function mergeConfig(base, over) {
+    const out = JSON.parse(JSON.stringify(base));
+    for (const [k, v] of Object.entries(over || {})) {
+      if (v && typeof v === "object" && !Array.isArray(v) && typeof out[k] === "object" && out[k] && !Array.isArray(out[k])) out[k] = mergeConfig(out[k], v);
+      else out[k] = v;
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------ catalogue
+  const COLUMNS = ["pl_name", "hostname", "ra", "dec", "sy_vmag", "pl_orbper", "pl_orbpererr1", "pl_orbpererr2", "pl_tranmid", "pl_tranmiderr1", "pl_tranmiderr2", "pl_trandur", "pl_trandep", "pl_ratror", "pl_rade", "st_rad"];
+  function tapQuery(minDec) {
+    return `select ${COLUMNS.join(", ")} from pscomppars where tran_flag = 1 and pl_tranmid is not null and pl_orbper is not null and dec > ${minDec.toFixed(1)}`;
+  }
+  function tapURL(minDec) {
+    return "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=" + encodeURIComponent(tapQuery(minDec)) + "&format=csv";
+  }
+  function parseCSVLine(line) {
+    const out = []; let cur = "", q = false;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (q) { if (c === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+      else if (c === '"') q = true; else if (c === ",") { out.push(cur); cur = ""; } else cur += c;
+    }
+    out.push(cur); return out;
+  }
+  const num = (v) => { if (v == null) return null; const s = String(v).trim(); if (s === "") return null; const x = Number(s); return Number.isFinite(x) ? x : null; };
+  const symErr = (a, b) => { const v = [a, b].filter((x) => x != null).map(Math.abs); return v.length ? Math.max(...v) : null; };
+  function depthPpt(r) {
+    const dep = num(r.pl_trandep);
+    if (dep != null && dep > 0) return dep * 10;
+    let k = num(r.pl_ratror);
+    if (k == null) { const rp = num(r.pl_rade), rs = num(r.st_rad); if (rp && rs) k = (rp * 6371.0) / (rs * 695700.0); }
+    return k ? k * k * 1000 : null;
+  }
+  /** Parse Exoplanet Archive CSV. Returns { planets, skipped }. */
+  function parseCatalog(text) {
+    const lines = text.replace(/\r/g, "").split("\n").filter((l) => l.trim() !== "");
+    if (!lines.length) return { planets: [], skipped: [] };
+    const hdr = parseCSVLine(lines[0]).map((h) => h.trim());
+    const planets = [], skipped = [];
+    for (let i = 1; i < lines.length; i++) {
+      const cells = parseCSVLine(lines[i]); const r = {};
+      hdr.forEach((h, j) => (r[h] = cells[j]));
+      const name = r.pl_name || "?";
+      const ra = num(r.ra), dec = num(r.dec), per = num(r.pl_orbper), t0 = num(r.pl_tranmid), dur = num(r.pl_trandur);
+      const perErr = symErr(num(r.pl_orbpererr1), num(r.pl_orbpererr2)), t0Err = symErr(num(r.pl_tranmiderr1), num(r.pl_tranmiderr2));
+      if ([ra, dec, per, t0, dur].some((x) => x == null)) { skipped.push(`${name}: missing ephemeris/coords/duration`); continue; }
+      if (perErr == null || t0Err == null) { skipped.push(`${name}: missing ephemeris uncertainties`); continue; }
+      planets.push({ name, host: r.hostname || "", ra, dec, vmag: num(r.sy_vmag), period: per, periodErr: perErr, t0: t0, t0Err, durationH: dur, depthPpt: depthPpt(r) });
+    }
+    return { planets, skipped };
+  }
+
+  /** Seeded synthetic catalogue for demo mode (clearly named DEMO-n b). */
+  function demoCatalog(n = 1500, seed = 7) {
+    let s = seed >>> 0; const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const u = (a, b) => a + (b - a) * rnd();
+    const rows = [COLUMNS.join(",")];
+    for (let i = 0; i < n; i++) {
+      const P = u(0.8, 10);
+      rows.push([`DEMO-${i + 1} b`, `DEMO-${i + 1}`, u(0, 360).toFixed(5), u(-10, 89).toFixed(5), u(8, 15).toFixed(2), P.toFixed(7),
+        (10 ** u(-7, -4)).toExponential(3), "", (2459000 + u(0, P)).toFixed(6), (10 ** u(-4, -2.5)).toExponential(3), "",
+        u(1.2, 4).toFixed(3), (10 ** u(-1.5, 0.4)).toFixed(4), "", "", ""].join(","));
+    }
+    return rows.join("\n");
+  }
+
+  // ------------------------------------------------------------------ horizon, noise, scoring
+  /** Usable altitude at azimuth: the all-round minimum, raised wherever the obstruction
+      mask (az/alt points, interpolated, wrapping at 360°) is higher. */
+  function horizonLimit(az, cfg) {
+    const floor = cfg.horizon.min_altitude_deg;
+    const mask = (cfg.horizon.mask || []).filter((p) => p && p.length === 2);
+    if (!mask.length) return floor;
+    return Math.max(floor, maskAt(az, mask));
+  }
+  function maskAt(az, mask) {
+    const pts = mask.map(([a, h]) => [norm360(a), h]).sort((x, y) => x[0] - y[0]);
+    const ext = [...pts.map(([a, h]) => [a - 360, h]), ...pts, ...pts.map(([a, h]) => [a + 360, h])];
+    const a = norm360(az);
+    for (let i = 0; i < ext.length - 1; i++) {
+      const [a0, h0] = ext[i], [a1, h1] = ext[i + 1];
+      if (a >= a0 && a <= a1) return a1 === a0 ? h0 : h0 + ((h1 - h0) * (a - a0)) / (a1 - a0);
+    }
+    return pts[0][1];
+  }
+  const minHorizon = (cfg) => cfg.horizon.min_altitude_deg;
+
+  function scintPptPerMin(apertureCm, airmass, elevM) {
+    return 1000 * (1.5 * 0.09 * apertureCm ** (-2 / 3) * airmass ** 1.75 * Math.exp(-elevM / 8000)) / Math.sqrt(120);
+  }
+  function noisePptPerMin(vmag, airmass, cfg) {
+    const p = cfg.photometry;
+    const photon = p.ref_ppt_per_min * 10 ** (0.2 * (vmag - p.ref_vmag));
+    const sc = scintPptPerMin(p.aperture_cm, airmass, cfg.site.elevation_m);
+    return Math.sqrt(photon ** 2 + sc ** 2 + p.noise_floor_ppt_per_min ** 2);
+  }
+  const transitSNR = (depth, durMin, noise) => (depth / noise) * Math.sqrt(durMin);
+  const timingValue = (stale) => Math.max(0.25, Math.log2(1 + 12 * stale));
+  function scoreEvent(stale, snr, pre, post, moonUp, moonIllum, cfg) {
+    const ideal = cfg.transit.baseline_ideal_min;
+    const tv = timingValue(stale), quality = Math.min(snr / 40, 1);
+    const baseline = 0.5 + 0.5 * Math.min(Math.min(pre, post) / ideal, 1);
+    const moon = 1 - (moonUp ? 0.3 * moonIllum : 0);
+    const r2 = (x) => Math.round(x * 100) / 100;
+    return { score: Math.round(1000 * tv * quality * baseline * moon) / 10, timing_value: r2(tv), quality: r2(quality), baseline_factor: r2(baseline), moon_factor: r2(moon) };
+  }
+
+  // ------------------------------------------------------------------ night grid
+  /** Grid from local noon on `dateStr` to next local noon. */
+  function buildNight(dateStr, cfg) {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const startMs = localToUtcMs(y, m, d, 12, 0, cfg.site.timezone);
+    const step = cfg.night.sample_minutes, n = Math.floor((24 * 60) / step) + 1;
+    const lat = cfg.site.latitude, lon = cfg.site.longitude;
+    const jd = new Float64Array(n), sunAlt = new Float64Array(n), moonAlt = new Float64Array(n), moonRa = new Float64Array(n), moonDec = new Float64Array(n), moonIllum = new Float64Array(n), lst = new Float64Array(n);
+    const dark = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      jd[i] = jdFromMs(startMs) + (i * step) / 1440;
+      const tt = ttFromUtc(jd[i]); lst[i] = lstDeg(jd[i], lon);
+      const s = sunPosition(tt), mo = moonPosition(tt);
+      sunAlt[i] = altAz(s.ra, s.dec, lst[i], lat).alt;
+      const ma = altAz(mo.ra, mo.dec, lst[i], lat).alt;
+      moonAlt[i] = ma - Math.asin(6378.14 / mo.dist) * R2D * cos(ma); // topocentric parallax
+      moonRa[i] = mo.ra; moonDec[i] = mo.dec;
+      moonIllum[i] = (1 - cos(angSep(s.ra, s.dec, mo.ra, mo.dec))) / 2;
+      dark[i] = sunAlt[i] <= cfg.night.sun_max_altitude_deg ? 1 : 0;
+    }
+    let a = -1, b = -1;
+    for (let i = 0; i < n; i++) if (dark[i]) { if (a < 0) a = i; b = i; }
+    return { dateStr, jd, step, n, sunAlt, moonAlt, moonRa, moonDec, moonIllum, lst, dark, darkStart: a >= 0 ? jd[a] : null, darkEnd: b >= 0 ? jd[b] : null };
+  }
+  const indexOf = (night, jd) => Math.round(((jd - night.jd[0]) * 1440) / night.step);
+
+  function trackTarget(planet, night, cfg) {
+    const n = night.n, lat = cfg.site.latitude;
+    const alt = new Float64Array(n), az = new Float64Array(n), ha = new Float64Array(n), moonSep = new Float64Array(n), usable = new Uint8Array(n);
+    const pd = precess(planet.ra, planet.dec, ttFromUtc(night.jd[Math.floor(n / 2)]));
+    for (let i = 0; i < n; i++) {
+      const p = altAz(pd.ra, pd.dec, night.lst[i], lat);
+      alt[i] = p.alt; az[i] = p.az; ha[i] = p.ha;
+      usable[i] = night.dark[i] && p.alt >= horizonLimit(p.az, cfg) ? 1 : 0;
+      moonSep[i] = angSep(pd.ra, pd.dec, night.moonRa[i], night.moonDec[i]);
+    }
+    return { alt, az, ha, usable, moonSep, raDate: pd.ra, decDate: pd.dec };
+  }
+
+  // ------------------------------------------------------------------ ephemeris
+  const propagatedSigmaDays = (t0Err, perErr, epoch) => Math.sqrt(t0Err ** 2 + (epoch * perErr) ** 2);
+  function predictTransits(planet, jdStartUTC, jdEndUTC) {
+    const pad = 0.01, out = [];
+    const a = ttFromUtc(jdStartUTC) - pad, b = ttFromUtc(jdEndUTC) + pad;
+    const n0 = Math.ceil((a - planet.t0) / planet.period), n1 = Math.floor((b - planet.t0) / planet.period);
+    for (let n = n0; n <= n1; n++) {
+      const tc = bjdToUtcJd(planet.t0 + n * planet.period, planet.ra, planet.dec);
+      if (tc < jdStartUTC || tc > jdEndUTC) continue;
+      const sigmaMin = propagatedSigmaDays(planet.t0Err, planet.periodErr, n) * 1440, durMin = planet.durationH * 60;
+      out.push({ planet, epoch: n, tc, sigmaMin, durMin, ingress: tc - durMin / 2880, egress: tc + durMin / 2880, staleness: sigmaMin / durMin });
+    }
+    return out;
+  }
+
+  function planFlip(tr, night, w0, w1, protStart, protEnd, cfg) {
+    const m = cfg.mount; let cross = -1;
+    for (let i = w0; i < w1; i++) if (tr.ha[i] < 0 && tr.ha[i + 1] >= 0) { cross = i + 1; break; }
+    if (cross < 0) return { status: "none", meridian: null, flip: null, note: "no meridian crossing in window" };
+    const tMer = night.jd[cross], tEnd = night.jd[w1];
+    const earliest = tMer + m.flip_minutes_after_meridian_min / 1440, latest = tMer + m.flip_minutes_after_meridian_max / 1440;
+    if (tEnd <= latest) return { status: "none", meridian: tMer, flip: null, note: "mount can track past meridian to end of window" };
+    const dur = m.flip_duration_min / 1440, step = night.step / 1440;
+    for (let t = earliest; t <= latest + 1e-9; t += step)
+      if (t + dur <= protStart || t >= protEnd) return { status: "in_baseline", meridian: tMer, flip: t, note: "flip outside transit" };
+    return { status: "conflict", meridian: tMer, flip: null, note: "meridian flip would fall inside the transit" };
+  }
+
+  function contiguousUsable(usable, from, dir, maxSteps) {
+    let n = 0, i = from + dir;
+    while (i >= 0 && i < usable.length && n < maxSteps && usable[i]) { n++; i += dir; }
+    return n;
+  }
+
+  /** Evaluate one predicted transit. Returns an event object or a rejection string. */
+  function evaluate(pred, night, cfg) {
+    const p = pred.planet, tc = cfg.transit, pc = cfg.photometry, step = night.step;
+    if (p.vmag == null) return "no V magnitude";
+    if (p.vmag < pc.vmag_bright_limit) return "too bright";
+    if (p.vmag > pc.vmag_faint_limit) return "too faint";
+    if (!p.depthPpt) return "no depth";
+    if (transitSNR(p.depthPpt, pred.durMin, noisePptPerMin(p.vmag, 1.1, cfg)) < pc.min_transit_snr) return "SNR too low";
+    const pad = Math.min(pred.sigmaMin, MAX_SIGMA_PAD_MIN) / 1440;
+    const protStart = pred.ingress - pad, protEnd = pred.egress + pad;
+    const i0 = indexOf(night, protStart), i1 = indexOf(night, protEnd);
+    if (i0 < 0 || i1 >= night.n) return "outside night grid";
+    const tr = trackTarget(p, night, cfg);
+    let allUsable = true, allDark = true;
+    for (let i = i0; i <= i1; i++) { if (!tr.usable[i]) allUsable = false; if (!night.dark[i]) allDark = false; }
+    if (!allUsable) return allDark ? "transit not fully above horizon" : "transit not fully in darkness";
+    const idealSteps = Math.floor(tc.baseline_ideal_min / step);
+    const pre = contiguousUsable(tr.usable, i0, -1, idealSteps) * step, post = contiguousUsable(tr.usable, i1, 1, idealSteps) * step;
+    if (Math.min(pre, post) < tc.baseline_min_min) return "insufficient baseline";
+    const w0 = i0 - Math.floor(pre / step), w1 = i1 + Math.floor(post / step);
+    const guard = tc.flip_guard_min / 1440;
+    const flip = planFlip(tr, night, w0, w1, pred.ingress - pad - guard, pred.egress + pad + guard, cfg);
+    if (flip.status === "conflict") return "meridian flip inside transit";
+    let moonUp = false, moonSep = 180, minAlt = 90;
+    for (let i = w0; i <= w1; i++) {
+      if (night.moonAlt[i] > 0) { moonUp = true; moonSep = Math.min(moonSep, tr.moonSep[i]); }
+      minAlt = Math.min(minAlt, tr.alt[i]);
+    }
+    if (moonUp && moonSep < cfg.moon.min_separation_deg) return "too close to Moon";
+    const ic = indexOf(night, pred.tc);
+    const moonIllum = night.moonIllum[ic];
+    const midAirmass = 1 / sin(tr.alt[ic]);
+    const noise = noisePptPerMin(p.vmag, midAirmass, cfg);
+    const snr = transitSNR(p.depthPpt, pred.durMin, noise);
+    if (snr < pc.min_transit_snr) return "SNR too low";
+    const warnings = [];
+    if (flip.status === "in_baseline") warnings.push("meridian flip in baseline");
+    if (pred.sigmaMin > MAX_SIGMA_PAD_MIN) warnings.push(`very stale ephemeris (±${pred.sigmaMin.toFixed(0)} min) – transit may fall outside window`);
+    if (Math.min(pre, post) < tc.baseline_ideal_min) warnings.push("short baseline");
+    const sc = scoreEvent(pred.staleness, snr, pre, post, moonUp, moonIllum, cfg);
+    return { planet: p, pred, obsStart: night.jd[w0], obsEnd: night.jd[w1], i0: w0, i1: w1, pre, post, protStart, protEnd,
+      minAlt, maxAirmass: 1 / sin(minAlt), moonSep, moonUp, moonIllum, flip, noise, snr, ...sc, warnings, track: tr };
+  }
+
+  function greedySchedule(events) {
+    const chosen = [];
+    for (const e of [...events].sort((a, b) => b.score - a.score))
+      if (chosen.every((c) => e.obsEnd <= c.obsStart || e.obsStart >= c.obsEnd)) chosen.push(e);
+    return chosen.sort((a, b) => a.obsStart - b.obsStart);
+  }
+
+  /** Plan one night. dateStr = local date of the evening (YYYY-MM-DD). */
+  function planNight(planets, dateStr, cfg) {
+    const night = buildNight(dateStr, cfg);
+    const rejected = {}, events = [];
+    const rej = (k) => (rejected[k] = (rejected[k] || 0) + 1);
+    if (night.darkStart == null) return { night, events, rejected: { "no darkness tonight": 1 }, schedule: [] };
+    const lat = cfg.site.latitude, minAlt = minHorizon(cfg);
+    for (const p of planets) {
+      if (90 - Math.abs(lat - p.dec) < minAlt) { rej("never high enough"); continue; }
+      for (const pred of predictTransits(p, night.darkStart, night.darkEnd)) {
+        const r = evaluate(pred, night, cfg);
+        if (typeof r === "string") rej(r); else events.push(r);
+      }
+    }
+    events.sort((a, b) => b.score - a.score);
+    return { night, events, rejected, schedule: greedySchedule(events) };
+  }
+
+  /** Lightweight per-target track for charting (any planet, any night). */
+  function chartTrack(planet, night, cfg) { return trackTarget(planet, night, cfg); }
+
+  function eventToJSON(e) {
+    const p = e.planet, pr = e.pred, r = (x, k = 1) => Math.round(x * 10 ** k) / 10 ** k;
+    return {
+      planet: p.name, host: p.host, ra_deg: p.ra, dec_deg: p.dec, vmag: p.vmag, depth_ppt: p.depthPpt ? r(p.depthPpt, 2) : null,
+      epoch: pr.epoch, tc_utc: isoUTC(pr.tc), ingress_utc: isoUTC(pr.ingress), egress_utc: isoUTC(pr.egress),
+      tc_sigma_min: r(pr.sigmaMin), duration_min: r(pr.durMin), staleness: r(pr.staleness, 3),
+      obs_start_utc: isoUTC(e.obsStart), obs_end_utc: isoUTC(e.obsEnd), pre_baseline_min: Math.round(e.pre), post_baseline_min: Math.round(e.post),
+      min_alt_deg: r(e.minAlt), max_airmass: r(e.maxAirmass, 2), moon_sep_min_deg: r(e.moonSep), moon_up: e.moonUp, moon_illum: r(e.moonIllum, 2),
+      meridian_flip: { status: e.flip.status, flip_utc: isoUTC(e.flip.flip), meridian_utc: isoUTC(e.flip.meridian), note: e.flip.note },
+      noise_ppt_per_min: r(e.noise, 2), snr: r(e.snr), score: e.score, timing_value: e.timing_value, quality: e.quality,
+      baseline_factor: e.baseline_factor, moon_factor: e.moon_factor, warnings: e.warnings,
+    };
+  }
+
+  const Core = {
+    D2R, R2D, TT_MINUS_UTC, DEFAULTS, COLUMNS, MAX_SIGMA_PAD_MIN,
+    jdFromMs, msFromJd, ttFromUtc, utcFromTt, gmstDeg, lstDeg, sunPosition, moonPosition, precess, altAz, angSep, bjdToUtcJd,
+    tzOffsetMs, localToUtcMs, fmtLocal, isoUTC, addDays, todayIn, mergeConfig,
+    tapQuery, tapURL, parseCatalog, demoCatalog, horizonLimit, maskAt, minHorizon,
+    scintPptPerMin, noisePptPerMin, transitSNR, timingValue, scoreEvent,
+    buildNight, indexOf, trackTarget, chartTrack, propagatedSigmaDays, predictTransits, planFlip, evaluate, greedySchedule, planNight, eventToJSON,
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = Core;
+  else root.Core = Core;
+})(typeof window !== "undefined" ? window : globalThis);
