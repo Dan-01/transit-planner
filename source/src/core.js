@@ -139,6 +139,45 @@
     return utcFromTt(jdTT);
   }
 
+  /** JD(UTC) of an event seen at Earth → BJD_TDB (inverse of bjdToUtcJd, same accuracy). */
+  function utcJdToBjd(jdUTC, raJ2000, decJ2000) {
+    const jdTT = ttFromUtc(jdUTC), s = sunPosition(jdTT), t = precess(raJ2000, decJ2000, jdTT);
+    const ex = -cos(s.dec) * cos(s.ra), ey = -cos(s.dec) * sin(s.ra), ez = -sin(s.dec);
+    const nx = cos(t.dec) * cos(t.ra), ny = cos(t.dec) * sin(t.ra), nz = sin(t.dec);
+    return jdTT + (AU_LIGHT_SEC * s.R * (ex * nx + ey * ny + ez * nz)) / 86400;
+  }
+  /** Sun altitude (deg) at a site, now or at jdUTC. */
+  function sunAltAt(jdUTC, lat, lon) { const s = sunPosition(ttFromUtc(jdUTC)); return altAz(s.ra, s.dec, lstDeg(jdUTC, lon), lat).alt; }
+  /** Moon illumination 0..1 and whether it is waxing, at jdUTC. */
+  function moonPhase(jdUTC) {
+    const f = (jd) => { const tt = ttFromUtc(jd), s = sunPosition(tt), m = moonPosition(tt); return { illum: (1 - cos(angSep(s.ra, s.dec, m.ra, m.dec))) / 2 }; };
+    const a = f(jdUTC), b = f(jdUTC + 0.25);
+    return { illum: a.illum, waxing: b.illum > a.illum };
+  }
+
+  // ------------------------------------------------------------------ transit light-curve model (for previews)
+  /** Area of overlap of a unit circle and a circle of radius k whose centres are z apart. */
+  function overlapArea(z, k) {
+    if (z >= 1 + k) return 0;
+    if (z <= 1 - k) return Math.PI * k * k;
+    if (z <= k - 1) return Math.PI;
+    const a = Math.acos(Math.max(-1, Math.min(1, (z * z + k * k - 1) / (2 * z * k))));
+    const b = Math.acos(Math.max(-1, Math.min(1, (z * z + 1 - k * k) / (2 * z))));
+    return k * k * a + b - 0.5 * Math.sqrt(Math.max(0, (-z + k + 1) * (z + k - 1) * (z - k + 1) * (z + k + 1)));
+  }
+  /** Relative flux at time t (days) for a transit centred on tc with total duration T14 (days), radius ratio k
+      and impact parameter b, on a straight chord, with quadratic limb darkening (small-planet approximation:
+      the blocked area is weighted by the surface brightness under the planet's centre). Good enough to preview
+      shape and depth; not for fitting. */
+  function transitFlux(t, tc, T14, k, b, u1 = 0.4, u2 = 0.25) {
+    const bb = Math.min(b, 1 + k - 1e-6), half = Math.sqrt(Math.max(1e-9, (1 + k) ** 2 - bb * bb));
+    const x = ((t - tc) / (T14 / 2)) * half, z = Math.sqrt(x * x + bb * bb);
+    if (z >= 1 + k) return 1;
+    const r = Math.min(z, 1), mu = Math.sqrt(1 - r * r);
+    const I = 1 - u1 * (1 - mu) - u2 * (1 - mu) ** 2, Imean = 1 - u1 / 3 - u2 / 6;
+    return 1 - (overlapArea(z, k) / Math.PI) * (I / Imean);
+  }
+
   // ------------------------------------------------------------------ time zones
   function tzOffsetMs(ms, tz) {
     const f = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -820,6 +859,7 @@
     tzOffsetMs, localToUtcMs, fmtLocal, isoUTC, addDays, todayIn, mergeConfig,
     tapQuery, tapURL, parseCatalog, demoCatalog, horizonLimit, maskAt, minHorizon,
     scintPptPerMin, noisePptPerMin, transitSNR, timingValue, scoreEvent,
+    utcJdToBjd, sunAltAt, moonPhase, overlapArea, transitFlux,
     WEATHER_MODELS, forecastURL, parseForecast, combineForecasts, cloudWindow, cloudClass, logKey,
     ingressMin, SOURCE_NAMES, normName, parseSchedule, mmagToPpt, reconcile, parseEPW, slimEPW, parseTable, normPriority, parseExoClock, applyProjects, altPrediction,
     planetNights, buildNight, indexOf, trackTarget, chartTrack, propagatedSigmaDays, predictTransits, planFlip, evaluate, greedySchedule, planNight, eventToJSON,

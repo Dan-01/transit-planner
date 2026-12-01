@@ -75,6 +75,29 @@ async def main():
             ok(sel3 == 2, "row click selects")
             await pg.keyboard.press("ArrowDown")
             ok((await pg.evaluate("App.S.plan.events.indexOf(App.S.sel)")) == 3, "arrow key moves selection")
+            # chart views: light curve, sky dome, orbit
+            for v, shot in [("lc", "13_lightcurve"), ("sky", "14_sky"), ("orbit", "15_orbit")]:
+                await pg.click(f"#detail .vtabs button[data-v={v}]"); await pg.wait_for_timeout(400)
+                ok(await pg.evaluate(f"App.S.view === '{v}' && document.querySelector('#detail .vtabs button.on').dataset.v === '{v}'"), f"view tab {v}")
+                await pg.locator("#detail").screenshot(path=OUT / f"{shot}.png")
+            await pg.click("#detail .vtabs button[data-v=sky]"); await pg.wait_for_timeout(300)
+            hit = await pg.evaluate("(() => { const h = App.S.skyHits.find(x => x.e !== App.S.sel); if (!h) return null; const r = document.getElementById('altCanvas').getBoundingClientRect(); return {x: r.left + h.X, y: r.top + h.Y, name: h.e.planet.name}; })()")
+            if hit:
+                await pg.mouse.click(hit["x"], hit["y"]); await pg.wait_for_timeout(400)
+                ok(await pg.evaluate("App.S.sel.planet.name") == hit["name"], "clicking a sky track selects that transit")
+            ok(await pg.evaluate("localStorage.getItem('tp.view')") == '"sky"', "chosen chart view is remembered")
+            await pg.click("#detail .vtabs button[data-v=alt]")
+            ok(await pg.evaluate("document.querySelector('header').dataset.sky !== undefined"), "header follows the sky colour")
+            # EXOTIC hand-off
+            await pg.click("#detail details.after summary")
+            async with pg.expect_download() as dl:
+                await pg.click("#btnInits")
+            ini = json.loads(Path(await (await dl.value).path()).read_text())
+            sel = await pg.evaluate("({name: App.S.sel.planet.name, P: App.S.sel.planet.period, lat: App.S.cfg.site.latitude})")
+            pp, ui = ini["planetary_parameters"], ini["user_info"]
+            ok(pp["Planet Name"] == sel["name"] and pp["Orbital Period (days)"] == sel["P"] and len(pp["Target Star RA"].split(":")) == 3 and pp["Target Star Dec"][0] in "+-", "inits.json: planet, period, sexagesimal coordinates")
+            ok(abs(float(ui["Obs. Latitude"]) - sel["lat"]) < 1e-3 and ui["Camera Type (CCD or DSLR)"] == "CCD" and ui["Filter Name (aavso.org/filters)"] == "TR" and ui["Comparison Star(s) X & Y Pixel"].startswith("[["), "inits.json: site, camera, filter, EXOTIC pixel format")
+            ok("exotic -" in await pg.inner_text("#detail pre.cmd"), "EXOTIC commands shown")
 
             # NINA actions
             LOG.write_text("")
@@ -103,6 +126,10 @@ async def main():
             await pg.wait_for_function("document.querySelectorAll('#weekTable tbody tr').length === 7", timeout=60000)
             ok(await pg.locator("#weekTable .best").count() == 1, "week view marks best night")
             await pg.screenshot(path=OUT / "2_week.png", full_page=True)
+            await pg.click("#btnCal")
+            await pg.wait_for_function("document.querySelectorAll('#calGrid button.calcell[data-d]').length === 30", timeout=90000)
+            ok(await pg.locator("#calGrid .moonico").count() == 30, "30-night calendar with moon phases")
+            await pg.locator("#calGrid").screenshot(path=OUT / "16_calendar.png")
             await pg.click("#weekTable tbody tr:nth-child(3)")
             ok((await pg.input_value("#nightDate")) == "2026-12-08", "week row opens that night")
 
@@ -181,6 +208,7 @@ async def main():
             ok("🔔" in await pg.inner_text("#toast"), "alert fires when a step is reached")
             await pg.click("#sessBody button[data-sa=observed]"); await pg.wait_for_timeout(200)
             ok(await pg.evaluate("App.S.log.some(x => x.planet === App.S.sessCurrent.planet.name && x.status === 'observed')"), "Mark observed from the session view")
+            ok(await pg.locator("#sessBody .sess-ring").count() == 1, "session countdown ring")
             await pg.screenshot(path=OUT / "11_session.png", full_page=False)
             await pg.keyboard.press("Escape"); await pg.wait_for_timeout(200)
             ok(not await pg.is_visible("#session"), "Esc closes the session view")

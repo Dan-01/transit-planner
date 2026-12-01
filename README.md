@@ -9,6 +9,9 @@ A browser-based planner for **exoplanet transit-timing observations** (NASA Exop
   * A flip is also allowed during the **flat bottom** of the transit, between 2nd and 3rd contact. That flat part is worked out from T14, the depth and the impact parameter, then shrunk by the timing uncertainty and a margin. Each half then keeps its own baseline and one contact, so the mid-time can be recovered by normalising the halves separately before fitting. These transits are marked **▲ mid** and the score is multiplied by 0.8.
   * Transits are rejected when the flip could land in ingress or egress, when the transit is grazing, or when the impact parameter is unknown.
 * **Week ahead:** compares the next 7–14 nights so you can match them against the forecast.
+* **Chart views** for each transit: altitude, an **expected light curve** (simulated from your noise model with limb darkening, timing-uncertainty bands and the flip gap), an **all-sky dome** of tonight's tracks against your horizon with the Moon, and an animated **orbit cartoon** showing the impact parameter, ingress and flat-bottom durations.
+* **Month at a glance:** a 30-night heatmap of plan value (expected value with clouds) with Moon phases.
+* **After the night (EXOTIC on the Mac):** a pre-filled EXOTIC `inits.json` per transit (planet, ephemeris, sexagesimal coordinates, site, camera, AAVSO code and filter, folders, flip notes) and the exact commands to run. For mid-transit flips, [`source/tools/flipfix.py`](source/tools/flipfix.py) splits EXOTIC's normalised light curve at the flip, renormalises each half to its own baseline and writes a file for `exotic -pre`; the panel gives the BJD_TDB times. AstroImageJ (built-in flip handling) and PixInsight (calibration only) are covered in the help.
 * **NINA integration** (Advanced API plugin):
   * import your site, horizon and meridian-flip settings from the active profile
   * send a target to the Framing Assistant
@@ -43,6 +46,7 @@ A browser-based planner for **exoplanet transit-timing observations** (NASA Exop
   * Each transit is weighted by its ExoClock priority (Alert ×2, High ×1.5, Medium ×1, Low ×0.6).
   * Predictions use ExoClock's ephemeris first, then Exoplanet Watch's, then NASA's.
   * Every transit shows the other sources' predictions, so disagreements stand out.
+* Sky-coloured header that follows the Sun, Moon-phase icons, session countdown ring, gentle motion (respects reduced-motion).
 * Red night theme, keyboard shortcuts (← → nights, T tonight, ↑ ↓ transits, F frame in NINA, N night mode, S session view, / find a planet, 1–6 tabs), demo mode, works offline once installed.
 
 Everything runs locally in the browser.

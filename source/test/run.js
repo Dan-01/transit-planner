@@ -209,4 +209,21 @@ ok(q.planets[0] && q.planets[0].name === 'WASP-1, b', 'quoted CSV fields');
   ok(C.planetNights(south, '2026-12-05', 10, cfg).neverHigh === true, 'never-high planet reported');
 }
 
+// ---------------------------------------------------------------- BJD round trip, light-curve model, phases
+{
+  let worst = 0;
+  for (const [ra, dec] of [[10, 60], [200, 20], [300, -10], [85, 85]]) for (const bjd of [2461000.3, 2461100.7, 2461200.1, 2461300.9]) {
+    worst = Math.max(worst, Math.abs(C.utcJdToBjd(C.bjdToUtcJd(bjd, ra, dec), ra, dec) - bjd) * 86400);
+  }
+  ok(worst < 0.5, `UTC → BJD_TDB inverts BJD → UTC (worst ${worst.toFixed(3)} s)`);
+  const b = A.bjd[0]; ok(Math.abs((C.utcJdToBjd(b.utc_jd, b.ra, b.dec) - b.bjd) * 86400) < 10, 'UTC → BJD_TDB agrees with astropy');
+  ok(Math.abs(C.overlapArea(0, 0.1) - Math.PI * 0.01) < 1e-12 && C.overlapArea(1.2, 0.1) === 0 && Math.abs(C.overlapArea(1, 0.1) - Math.PI * 0.01 / 2) < 2e-3, 'circle overlap area');
+  const k = 0.1, T = 0.12, f0 = C.transitFlux(0, 0, T, k, 0, 0, 0), fOut = C.transitFlux(0.07, 0, T, k, 0);
+  ok(Math.abs(1 - f0 - k * k) < 1e-9 && fOut === 1, 'uniform-disc depth = k² and flat outside the transit');
+  ok(C.transitFlux(0, 0, T, k, 0) < C.transitFlux(0, 0, T, k, 0.8), 'limb darkening: central transit deeper than high-impact');
+  const ph = C.moonPhase(C.jdFromMs(Date.UTC(2026, 11, 1, 0)));
+  ok(ph.illum >= 0 && ph.illum <= 1 && typeof ph.waxing === 'boolean', `moon phase ${Math.round(ph.illum * 100)}% ${ph.waxing ? 'waxing' : 'waning'}`);
+  ok(C.sunAltAt(C.jdFromMs(Date.UTC(2026, 5, 21, 12)), 51.5, -0.1) > 55 && C.sunAltAt(C.jdFromMs(Date.UTC(2026, 11, 21, 0)), 51.5, -0.1) < -50, 'sun altitude noon/midnight');
+}
+
 process.exit(fail ? 1 : 0);
