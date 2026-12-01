@@ -194,14 +194,14 @@ details summary{cursor:pointer;color:var(--muted)}
       <h2>Planet catalogue</h2>
       <p id="catStatus" class="muted"></p>
       <div class="row">
-        <button class="primary" id="btnFetchNasa">Update from NASA Exoplanet Archive</button>
-        <button id="btnFetchMirror">Update from mirror</button>
+        <button class="primary" id="btnFetchMirror">Update catalogue</button>
+        <button id="btnFetchNasa">Direct from NASA</button>
         <button id="btnImport">Import CSV file…</button>
         <input type="file" id="fileCSV" accept=".csv,text/csv" hidden>
         <button id="btnDemo">Use demo data</button>
       </div>
       <div class="drop" id="drop">…or drop a CSV from the Exoplanet Archive here</div>
-      <p class="hint">If the browser blocks the direct NASA download, <a id="lnkTap" target="_blank" rel="noopener">open the query in a new tab</a>, save the CSV, and import it. The mirror is a copy the GitHub workflow refreshes weekly.</p>
+      <p class="hint"><b>Update catalogue</b> loads the NASA Exoplanet Archive copy that this app's GitHub workflow refreshes every Monday, falling back to NASA directly. Browsers usually block the direct NASA download (cross-origin rules); if both fail, <a id="lnkTap" target="_blank" rel="noopener">open the NASA query in a new tab</a>, save the CSV and import it.</p>
     </div>
     <div class="card">
       <h2>Project target lists – what the projects want observed</h2>
@@ -234,8 +234,8 @@ details summary{cursor:pointer;color:var(--muted)}
           <h3>Exoplanet Watch (NASA)</h3>
           <p id="epwStatus" class="muted"></p>
           <div class="row">
-            <button class="primary" id="btnEpwFetch">Update from Exoplanet Watch</button>
-            <button id="btnEpwMirror">Update from mirror</button>
+            <button class="primary" id="btnEpwMirror">Update Exoplanet Watch list</button>
+            <button id="btnEpwFetch">Direct from Exoplanet Watch</button>
             <button id="btnEpwImport">Import file…</button>
             <input type="file" id="fileEPW" accept=".json" hidden>
             <button id="btnEpwClear">Clear</button>

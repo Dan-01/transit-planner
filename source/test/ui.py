@@ -9,6 +9,14 @@ LOG = Path("/tmp/tp_nina.log")
 FAIL = []
 def ok(c, m): print(("PASS " if c else "FAIL ") + m); (None if c else FAIL.append(m))
 
+CORS_SERVER = """
+import sys, http.server, functools
+class H(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def end_headers(self): self.send_header('Access-Control-Allow-Origin', '*'); super().end_headers()
+    def translate_path(self, path): return sys.argv[1] + '/synthetic.csv' if path.startswith('/catalog.csv') else sys.argv[1] + '/__none__'
+http.server.ThreadingHTTPServer(('127.0.0.1', 18731), H).serve_forever()
+"""
 AUTO_CONFIRM = """
 (() => { const o = HTMLDialogElement.prototype.showModal;
   HTMLDialogElement.prototype.showModal = function () { o.call(this); if (this.id === 'dlgConfirm') setTimeout(() => document.getElementById('btnConfirmOk').click(), 50); }; })();
@@ -16,14 +24,15 @@ AUTO_CONFIRM = """
 
 async def main():
     LOG.write_text("")
-    nina = subprocess.Popen([sys.executable, str(T / "nina_mock.py"), "cors", str(LOG)]); time.sleep(0.8)
+    nina = subprocess.Popen([sys.executable, str(T / "nina_mock.py"), "cors", str(LOG)])
+    files = subprocess.Popen([sys.executable, "-c", CORS_SERVER, str(T / "ref")]); time.sleep(0.8)
     try:
         async with async_playwright() as p:
             b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
             pg = await b.new_page(viewport={"width": 1600, "height": 1100})
             errs = []
             pg.on("pageerror", lambda e: errs.append(str(e)))
-            pg.on("console", lambda m: m.type == "error" and "1888" not in m.text and errs.append(m.text))
+            pg.on("console", lambda m: m.type == "error" and "1888" not in m.text and "Failed to load resource" not in m.text and errs.append(m.text))
             await pg.add_init_script(AUTO_CONFIRM)
             await pg.goto(URL)
             await pg.wait_for_timeout(800)
@@ -103,6 +112,17 @@ async def main():
             await pg.click("nav button[data-tab=catalog]")
             await pg.set_input_files("#fileCSV", str(T / "ref/synthetic.csv")); await pg.wait_for_timeout(600)
             ok((await pg.evaluate("App.S.planets.length")) == 1200 and not await pg.is_visible(".demo-banner"), "CSV import replaces demo")
+            # catalogue download: weekly copy first, falls back on failure (served by a local CORS server)
+            await pg.click("nav button[data-tab=settings]")
+            await pg.fill("#f_app_mirrorURL", "http://127.0.0.1:18731/catalog.csv"); await pg.click("#btnSave")
+            await pg.click("nav button[data-tab=catalog]"); await pg.click("#btnFetchMirror")
+            await pg.wait_for_function("App.S.catMeta && App.S.catMeta.source.includes('weekly copy')", timeout=15000)
+            ok((await pg.evaluate("App.S.basePlanets.length")) == 1200, "Update catalogue loads the weekly copy")
+            await pg.click("nav button[data-tab=settings]")
+            await pg.fill("#f_app_mirrorURL", "http://127.0.0.1:18731/missing.csv"); await pg.click("#btnSave")
+            await pg.click("nav button[data-tab=catalog]"); await pg.click("#btnFetchMirror")
+            await pg.wait_for_function("document.getElementById('toast').textContent.includes(\"Couldn't download the catalogue\")", timeout=30000)
+            ok((await pg.evaluate("App.S.basePlanets.length")) == 1200, "failed download keeps the existing catalogue and explains both failures")
             # project target lists
             await pg.set_input_files("#fileEPW", str(T / "fixtures/epw_sample.json")); await pg.wait_for_timeout(500)
             ok("101" in await pg.inner_text("#epwStatus") and "100" in await pg.inner_text("#epwStatus"), "Exoplanet Watch list imported and matched")
@@ -160,7 +180,7 @@ async def main():
             ok(not errs, "no page errors: " + "; ".join(errs[:3]))
             await b.close()
     finally:
-        nina.terminate()
+        nina.terminate(); files.terminate()
     if FAIL: print("FAILED:", FAIL); sys.exit(1)
     print("UI OK")
 

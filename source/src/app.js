@@ -122,11 +122,7 @@ const App = (() => {
       toast(`Loaded ${r.list.length} Exoplanet Watch targets.`);
     } catch (e) { toast(`Exoplanet Watch import: ${esc(e.message)}`, 8000); }
   }
-  async function fetchEPW(url, source) {
-    toast(`Downloading from ${source}…`, 60000);
-    try { const r = await fetch(url, { cache: "no-store" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); importEPW(await r.text(), source); }
-    catch (e) { toast(`Couldn't download from ${source} (${esc(e.message)}). Try the mirror, or open the JSON link, save it and import it.`, 9000); }
-  }
+  async function fetchEPW(sources) { await fetchFirst(sources, (text, label) => importEPW(text, label), "the Exoplanet Watch list"); }
   function badges(p, e) {
     let h = "";
     if (p.exoclock) h += `<span class="tag p-${p.exoclock}" title="ExoClock priority">${EC_PRIORITY_LABEL[p.exoclock] || p.exoclock}</span> `;
@@ -146,18 +142,31 @@ const App = (() => {
     const minDec = siteReady() ? S.cfg.site.latitude - (90 - Core.minHorizon(S.cfg)) : -90;
     $("lnkTap").href = Core.tapURL(minDec);
   }
-  async function fetchCatalog(url, source) {
+  /** Try each [url, label] in turn; the first that downloads and parses wins. */
+  async function fetchFirst(sources, onText, what) {
+    const errs = [];
+    for (const [url, label] of sources) {
+      toast(`Downloading ${what} from ${label}…`, 60000);
+      try {
+        const r = await fetch(url, { cache: "no-store" });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        onText(await r.text(), label);
+        return true;
+      } catch (e) { errs.push(`${label}: ${e.message}`); }
+    }
+    toast(`Couldn't download ${what} (${esc(errs.join("; "))}).`, 10000);
+    return false;
+  }
+  function nasaURL() { return Core.tapURL(siteReady() ? S.cfg.site.latitude - (90 - Core.minHorizon(S.cfg)) : -90); }
+  async function fetchCatalog(sources) {
     const btns = ["btnFetchNasa", "btnFetchMirror"].map($); btns.forEach((b) => (b.disabled = true));
-    toast(`Downloading from ${source}…`, 60000);
     try {
-      const r = await fetch(url, { cache: "no-store" });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const text = await r.text();
-      loadCatalogText(text, { source, date: Date.now() });
-      toast(`Loaded ${S.planets.length.toLocaleString()} planets from ${source}.`);
-    } catch (e) {
-      toast(`Couldn't download from ${source} (${esc(e.message)}). The browser may be blocking it – use “open the query in a new tab”, save the CSV and import it.`, 9000);
-    } finally { btns.forEach((b) => (b.disabled = false)); }
+      await fetchFirst(sources, (text, label) => {
+        loadCatalogText(text, { source: label, date: Date.now() });
+        toast(`Loaded ${S.planets.length.toLocaleString()} planets from ${label}.`);
+      }, "the catalogue");
+    } catch (e) { toast(esc(e.message), 8000); }
+    finally { btns.forEach((b) => (b.disabled = false)); }
   }
   function importFile(file) {
     const rd = new FileReader();
@@ -179,7 +188,7 @@ const App = (() => {
   function renderSetup() {
     const need = [];
     if (!siteReady()) need.push(`<p><b>Set your observing site.</b></p><button class="primary" data-go="settings">Open settings</button><button id="btnGeo">Use this device's location</button><button data-act="ninaImport">Import from NINA</button>`);
-    if (!S.planets.length) need.push(`<p><b>Load the planet catalogue.</b></p><button class="primary" data-act="nasa">Update from NASA</button><button data-go="catalog">Import ExoClock schedule / other options</button><button data-act="demo">Try demo data</button>`);
+    if (!S.planets.length) need.push(`<p><b>Load the planet catalogue.</b></p><button class="primary" data-act="nasa">Load the catalogue</button><button data-go="catalog">Import ExoClock schedule / other options</button><button data-act="demo">Try demo data</button>`);
     $("needSetup").innerHTML = need.join("<hr style='border-color:var(--line)'>");
     $("needSetup").style.display = need.length ? "block" : "none";
     $("nightBody").style.display = need.length ? "none" : "block";
@@ -514,8 +523,8 @@ const App = (() => {
     $("btnToday").onclick = () => setDate(defaultDate());
     $("catPill").onclick = () => showTab("catalog");
     $("ninaPill").onclick = () => ninaTest(false);
-    $("btnFetchNasa").onclick = () => fetchCatalog(Core.tapURL(siteReady() ? S.cfg.site.latitude - (90 - Core.minHorizon(S.cfg)) : -90), "NASA Exoplanet Archive");
-    $("btnFetchMirror").onclick = () => fetchCatalog(S.app.mirrorURL, "mirror");
+    $("btnFetchMirror").onclick = () => fetchCatalog([[S.app.mirrorURL, "NASA Archive (weekly copy)"], [nasaURL(), "NASA Exoplanet Archive"]]);
+    $("btnFetchNasa").onclick = () => fetchCatalog([[nasaURL(), "NASA Exoplanet Archive"]]);
     $("btnImport").onclick = () => $("fileCSV").click();
     $("fileCSV").onchange = (ev) => ev.target.files[0] && importFile(ev.target.files[0]);
     $("btnDemo").onclick = () => { loadCatalogText(Core.demoCatalog(), { source: "demo", demo: true, date: Date.now() }, false); showTab("tonight"); };
@@ -534,8 +543,8 @@ const App = (() => {
     $("fileSCH").onchange = (ev) => { const f = ev.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => importSchedule(String(rd.result), "file " + f.name); rd.readAsText(f); ev.target.value = ""; };
     $("btnSchClear").onclick = () => { S.lists.schedule = null; try { localStorage.removeItem("tp.list.schedule"); } catch {} applyLists(); };
     $("recTable").querySelector("tbody").onclick = (ev) => { const tr = ev.target.closest("tr[data-r]"); if (!tr) return; const r = S.plan.reconcile[+tr.dataset.r]; if (r.event) select(r.event); else toast(esc(r.reason)); };
-    $("btnEpwFetch").onclick = () => fetchEPW(S.app.epwURL, "Exoplanet Watch");
-    $("btnEpwMirror").onclick = () => fetchEPW(S.app.epwMirrorURL, "mirror");
+    $("btnEpwMirror").onclick = () => fetchEPW([[S.app.epwMirrorURL, "Exoplanet Watch (weekly copy)"], [S.app.epwURL, "Exoplanet Watch"]]);
+    $("btnEpwFetch").onclick = () => fetchEPW([[S.app.epwURL, "Exoplanet Watch"]]);
     $("btnEpwImport").onclick = () => $("fileEPW").click();
     $("fileEPW").onchange = (ev) => { const f = ev.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => importEPW(String(rd.result), "file " + f.name); rd.readAsText(f); ev.target.value = ""; };
     $("btnEpwClear").onclick = () => { S.lists.epw = null; try { localStorage.removeItem("tp.list.epw"); } catch {} applyLists(); };
@@ -551,7 +560,7 @@ const App = (() => {
     $("needSetup").onclick = (ev) => {
       const b = ev.target.closest("button"); if (!b) return;
       if (b.dataset.go) showTab(b.dataset.go);
-      if (b.dataset.act === "nasa") $("btnFetchNasa").click();
+      if (b.dataset.act === "nasa") $("btnFetchMirror").click();
       if (b.dataset.act === "demo") $("btnDemo").click();
       if (b.dataset.act === "ninaImport") ninaImport();
       if (b.id === "btnGeo") navigator.geolocation ? navigator.geolocation.getCurrentPosition((pos) => {

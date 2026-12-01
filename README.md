@@ -37,11 +37,11 @@ Everything runs locally in the browser.
 
 ## First run
 1. **Settings → Import site, horizon & flip from NINA** (with NINA running and the Advanced API enabled), or type your latitude and longitude. *Minimum altitude* applies in every direction. The horizon mask raises it wherever trees or houses block the view.
-2. **Catalogue → Update from NASA Exoplanet Archive.** If the browser blocks it, use *Update from mirror*, or open the query link, save the CSV and import it.
+2. **Catalogue → Update catalogue.** This loads the weekly copy of the NASA Exoplanet Archive that this repo's workflow publishes, and falls back to NASA directly. Browsers usually block the direct download.
 3. **Catalogue → Project target lists:**
    * **ExoClock scheduler** (recommended): run it for your site, aperture and minimum altitude for 7 or 30 days, export the CSV and import it.
    * **ExoClock:** log in at exoclock.space, open the planet database, and save the page (or copy the table). Then import it or paste it into the app.
-   * **Exoplanet Watch:** use *Update from Exoplanet Watch*, or *Update from mirror* if the direct download is blocked.
+   * **Exoplanet Watch:** use *Update Exoplanet Watch list* (weekly copy first, then direct).
 4. **Night plan:** pick a transit, then *Frame in NINA* or *Set sequence target*.
 
 ## Accuracy
