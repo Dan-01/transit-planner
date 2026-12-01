@@ -116,4 +116,38 @@ ok(q.planets[0] && q.planets[0].name === 'WASP-1, b', 'quoted CSV fields');
   ok(Math.abs((alt.tc - pred.tc) * 1440 + 40) < 1, `alternative prediction Δ ${((alt.tc - pred.tc) * 1440).toFixed(1)} min for a 40-min ephemeris offset`);
 }
 
+// ---------------------------------------------------------------- ExoClock scheduler (ExoWorlds Spies CSV)
+{
+  const FX = path.join(__dirname, 'fixtures');
+  const S = C.parseSchedule(fs.readFileSync(path.join(FX, 'schedule_sample.csv'), 'utf8'));
+  ok(S.events.length === 10 && S.tzOffsetH === 0, `scheduler CSV parsed: ${S.events.length} transits`);
+  const f = S.events.find((e) => e.name === 'FAKE-1b');
+  ok(f && Math.abs(f.ra - 45) < 1e-6 && Math.abs(f.dec - 70) < 1e-6 && C.isoUTC(f.tMid) === '2026-12-05T23:15:00Z' && f.priority === 'high', 'sexagesimal coords, UTC times and priority');
+  const tzShift = C.parseSchedule(fs.readFileSync(path.join(FX, 'schedule_sample.csv'), 'utf8').replace(/UTC\+0\.0/g, 'UTC+1.0'));
+  ok(Math.abs((tzShift.events[0].tMid - S.events[0].tMid) * 24 + 1) < 1e-6, 'time-zone offset read from the header');
+  let threw = false; try { C.parseSchedule('planet,foo\nx,1'); } catch (e) { threw = /ExoWorlds/.test(e.message); }
+  ok(threw, 'non-scheduler CSV rejected with a clear message');
+  const cfgS = C.mergeConfig(cfg, {});
+  const { planets: PS, stats } = C.applyProjects(cat.planets, { schedule: S.events }, cfgS);
+  ok(stats.schedule.matched === 8 && stats.schedule.unmatched.includes('FAKE-1b'), `scheduler planets matched ${stats.schedule.matched}/${stats.schedule.total}`);
+  const plan = C.planNight(PS, '2026-12-05', cfgS);
+  const rec = plan.reconcile;
+  ok(rec.length === 10, `reconciliation covers every scheduled transit (${rec.length})`);
+  const shifted = rec.find((r) => r.verdict === 'ok' && r.deltaMin != null && Math.abs(r.deltaMin - 20) < 1.5);
+  const warned = shifted && shifted.event.warnings.some((w) => /scheduler puts mid-transit \+2\d min/.test(w));
+  const shouldWarn = shifted && Math.abs(shifted.deltaMin) > Math.max(3, 2 * shifted.event.pred.sigmaMin + 1);
+  ok(!!shifted && warned === shouldWarn, `20-min scheduler offset reported (Δ ${shifted && shifted.deltaMin.toFixed(1)} min vs ±${shifted && shifted.event.pred.sigmaMin.toFixed(1)} min uncertainty → ${warned ? 'warned' : 'within uncertainty, no warning'})`);
+  const tight = C.applyProjects([{ ...shifted.planet.ephems.nasa, ...cat.planets.find((p) => p.name === shifted.planet.name), t0Err: 0.0001, periodErr: 1e-8 }], { schedule: S.events }, cfgS).planets[0];
+  const ev2 = C.planNight([tight], '2026-12-05', C.mergeConfig(cfgS, { projects: { show: 'all' } })).events[0];
+  ok(ev2 && ev2.warnings.some((w) => /scheduler puts mid-transit/.test(w)), 'same offset on a precise ephemeris is flagged');
+  const others = rec.filter((r) => r.verdict === 'ok' && r !== shifted && !r.planet.fixedEvents);
+  ok(others.length >= 5 && others.every((r) => Math.abs(r.deltaMin) <= 1), `other scheduled transits agree to the minute (worst ${Math.max(...others.map((r) => Math.abs(r.deltaMin))).toFixed(2)} min)`);
+  const big = rec.find((r) => r.sched.name === 'SYN-BIG-1b');
+  ok(big && big.verdict === 'rejected' && /9\.5″ aperture/.test(big.reason), 'aperture below ExoClock minimum is rejected');
+  const fake = rec.find((r) => r.sched.name === 'FAKE-1b');
+  ok(fake && fake.planet.fixedEvents && (fake.verdict === 'ok' || fake.verdict === 'rejected'), `planet missing from catalogue planned from scheduler times (${fake && (fake.reason || 'ok')})`);
+  const onlySched = C.planNight(PS, '2026-12-05', C.mergeConfig(cfgS, { projects: { show: 'scheduled' } }));
+  ok(onlySched.events.every((e) => e.sched), 'filter: only transits in the schedule');
+}
+
 process.exit(fail ? 1 : 0);

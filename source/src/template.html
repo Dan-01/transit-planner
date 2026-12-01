@@ -111,6 +111,8 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 20px}
 .tag.p-low,.tag.p-other{border-color:var(--muted);color:var(--muted)}
 .tag.p-ttv{border-color:var(--cyan);color:var(--cyan)}
 .tag.epw{border-color:var(--accent);color:var(--accent)}
+.tag.sch{border-color:var(--good);color:var(--good)}
+#recTable td:nth-child(2),#recTable th:nth-child(2),#recTable td:nth-child(7),#recTable th:nth-child(7){text-align:left;white-space:normal}
 .lists{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}
 .lists>div{border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .lists h3{margin:0 0 6px;font-size:17px}
@@ -157,7 +159,7 @@ details summary{cursor:pointer;color:var(--muted)}
       <div class="grid">
         <div class="card">
           <h2>Observable transits <span class="spacer"></span><span class="muted" id="rankNote" style="text-transform:none;letter-spacing:0"></span>
-            <select id="showFilter" title="Which transits to show"><option value="wanted">Projects' targets</option><option value="exoclock">ExoClock targets only</option><option value="all">All transiting planets</option></select></h2>
+            <select id="showFilter" title="Which transits to show"><option value="wanted">Projects' targets</option><option value="scheduled">In ExoClock's schedule</option><option value="exoclock">ExoClock targets only</option><option value="all">All transiting planets</option></select></h2>
           <div class="tip" id="listsTip" style="display:none"><span>Load the <b>ExoClock</b> and <b>Exoplanet Watch</b> target lists so the plan favours transits the projects actually want.</span><button data-go="catalog">Load target lists</button></div>
           <div class="tablewrap"><table id="rankTable">
             <thead><tr><th>#</th><th>Planet</th><th title="ExoClock priority / Exoplanet Watch observations">Wanted by</th><th>V</th><th title="Transit depth, parts per thousand">Depth</th><th>Ingress–Egress</th><th title="1σ uncertainty of predicted mid-transit, minutes">±Tc</th><th title="±Tc ÷ duration (ExoClock target < 0.083)">Stale</th><th>SNR</th><th>Min alt</th><th title="Meridian flip in baseline">Flip</th><th>Score</th></tr></thead>
@@ -167,6 +169,10 @@ details summary{cursor:pointer;color:var(--muted)}
         <div class="card detail" id="detail">
           <div class="empty">Select a transit to see its altitude chart and send it to NINA.</div>
         </div>
+      </div>
+      <div class="card" id="recCard" style="display:none">
+        <h2>ExoClock's schedule tonight – checked against your rig <span class="spacer"></span><span class="muted" id="recNote" style="text-transform:none;letter-spacing:0"></span></h2>
+        <div class="tablewrap"><table id="recTable"><thead><tr><th>Scheduler mid</th><th>Planet</th><th>Priority</th><th>Min ap.</th><th>Our mid</th><th>Δ min</th><th>Verdict</th></tr></thead><tbody></tbody></table></div>
       </div>
     </div>
   </section>
@@ -199,6 +205,18 @@ details summary{cursor:pointer;color:var(--muted)}
     <div class="card">
       <h2>Project target lists – what the projects want observed</h2>
       <div class="lists">
+        <div>
+          <h3>ExoClock scheduler (ExoWorlds Spies) – recommended</h3>
+          <p id="schStatus" class="muted"></p>
+          <div class="row">
+            <button class="primary" id="btnSchImport">Import schedule CSV…</button>
+            <input type="file" id="fileSCH" accept=".csv,text/csv" hidden>
+            <button id="btnSchClear">Clear</button>
+            <a id="lnkSch" href="https://www.exoworldsspies.com/en/scheduler/" target="_blank" rel="noopener">Open the scheduler ↗</a>
+          </div>
+          <p class="hint">ExoClock's own scheduler. Enter your latitude/longitude, aperture (inches), time zone 0 and your minimum altitude, choose <b>7 or 30 days</b>, export <b>CSV</b> and import it here. The planner then checks every scheduled transit against your mount's meridian flip, the Moon and your NINA horizon, and shows why any are left out.</p>
+          <details><summary>Matching details</summary><div id="schMatch" class="hint"></div></details>
+        </div>
         <div>
           <h3>ExoClock (ESA Ariel)</h3>
           <p id="ecStatus" class="muted"></p>
@@ -251,7 +269,8 @@ details summary{cursor:pointer;color:var(--muted)}
         <li><b>Stale</b> – ±Tc ÷ transit duration. ExoClock aims for under 1/12 (0.083). Higher means your timing is worth more.</li>
         <li><b>SNR</b> – predicted transit signal-to-noise for a 150 mm with your noise settings. Calibrate after your first real light curve.</li>
         <li><b>Score</b> – 100 × timing value × quality × baseline × Moon factor × project weight (ExoClock Alert ×2, High ×1.5, Medium ×1, Low ×0.6, TTVs ×1.2; Exoplanet Watch-only ×1; neither ×0.5 – editable in Settings).</li>
-        <li><b>Wanted by</b> – ExoClock priority, and <b>EPW n</b> = the planet is in Exoplanet Watch's results with n observations so far.</li>
+        <li><b>Wanted by</b> – ExoClock priority, <b>Sched</b> = this exact transit is in your imported ExoClock schedule, and <b>EPW n</b> = the planet is in Exoplanet Watch's results with n observations so far.</li>
+        <li><b>ExoClock's schedule tonight</b> – every transit from the imported scheduler CSV, with our predicted mid-time, the difference, and either “in plan / observable” or the reason it's left out (e.g. a meridian flip inside the transit, and how far past the meridian your mount would need to track instead).</li>
         <li><b>Ephemeris</b> – once lists are loaded, predictions use ExoClock's ephemeris, then Exoplanet Watch's, then the NASA Archive's. The detail panel shows every source's prediction and flags disagreements.</li>
         <li><b>Flip</b> – ▲ means the meridian flip fits in a baseline; transits that would need a flip mid-transit are left out.</li>
       </ul>

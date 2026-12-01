@@ -9,7 +9,7 @@
   const AU_LIGHT_SEC = 499.00478384;    // light time for 1 AU
   const MS_PER_DAY = 86400000, JD_UNIX = 2440587.5;
   const MAX_SIGMA_PAD_MIN = 90;
-  const SOURCE_NAMES = { exoclock: "ExoClock", epw: "Exoplanet Watch", nasa: "NASA Archive" };
+  const SOURCE_NAMES = { exoclock: "ExoClock", epw: "Exoplanet Watch", nasa: "NASA Archive", scheduler: "ExoClock scheduler" };
 
   const sin = (d) => Math.sin(d * D2R), cos = (d) => Math.cos(d * D2R);
   const norm360 = (d) => ((d % 360) + 360) % 360;
@@ -156,7 +156,7 @@
   function fmtLocal(jd, tz, withDate) {
     const o = { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
     if (withDate) Object.assign(o, { weekday: "short", day: "2-digit", month: "short" });
-    return new Intl.DateTimeFormat("en-GB", o).format(new Date(msFromJd(jd)));
+    return new Intl.DateTimeFormat("en-GB", o).format(new Date(Math.round(msFromJd(jd) / 60000) * 60000)); // round, don't truncate
   }
   const isoUTC = (jd) => (jd == null ? null : new Date(Math.round(msFromJd(jd) / 1000) * 1000).toISOString().replace(".000Z", "Z"));
   function addDays(dateStr, n) {
@@ -338,6 +338,16 @@
   const propagatedSigmaDays = (t0Err, perErr, epoch) => Math.sqrt(t0Err ** 2 + (epoch * perErr) ** 2);
   function predictTransits(planet, jdStartUTC, jdEndUTC) {
     const pad = 0.01, out = [];
+    if (planet.fixedEvents) {
+      for (const ev of planet.schedEvents || []) {
+        if (ev.tMid < jdStartUTC || ev.tMid > jdEndUTC) continue;
+        const durMin = (ev.durationH ?? planet.durationH) * 60;
+        // No ephemeris uncertainty is published with the schedule; the minute rounding is the floor.
+        // Staleness unknown: set it to ExoClock's target (T14/12) so the timing value is neutral (1.0) and priority decides.
+        out.push({ planet, epoch: null, tc: ev.tMid, sigmaMin: 0.5, durMin, ingress: ev.tMid - durMin / 2880, egress: ev.tMid + durMin / 2880, staleness: 1 / 12, fromSchedule: true });
+      }
+      return out;
+    }
     const a = ttFromUtc(jdStartUTC) - pad, b = ttFromUtc(jdEndUTC) + pad;
     const n0 = Math.ceil((a - planet.t0) / planet.period), n1 = Math.floor((b - planet.t0) / planet.period);
     for (let n = n0; n <= n1; n++) {
@@ -375,6 +385,8 @@
     if (p.vmag < pc.vmag_bright_limit) return "too bright";
     if (p.vmag > pc.vmag_faint_limit) return "too faint";
     if (!p.depthPpt) return "no depth";
+    const apIn = cfg.photometry.aperture_cm / 2.54;
+    if (p.minAperture != null && p.minAperture > apIn + 1e-9) return `needs ${p.minAperture.toFixed(1)}″ aperture (ExoClock)`;
     if (transitSNR(p.depthPpt, pred.durMin, noisePptPerMin(p.vmag, 1.1, cfg)) < pc.min_transit_snr) return "SNR too low";
     const pad = Math.min(pred.sigmaMin, MAX_SIGMA_PAD_MIN) / 1440;
     const protStart = pred.ingress - pad, protEnd = pred.egress + pad;
@@ -390,7 +402,11 @@
     const w0 = i0 - Math.floor(pre / step), w1 = i1 + Math.floor(post / step);
     const guard = tc.flip_guard_min / 1440;
     const flip = planFlip(tr, night, w0, w1, pred.ingress - pad - guard, pred.egress + pad + guard, cfg);
-    if (flip.status === "conflict") return "meridian flip inside transit";
+    if (flip.status === "conflict") {
+      // How far past the meridian the mount would have to track to flip after the protected window.
+      evaluate.lastDetail = { needMaxAfterMin: Math.ceil((pred.egress + pad + guard - flip.meridian) * 1440) };
+      return "meridian flip inside transit";
+    }
     let moonUp = false, moonSep = 180, minAlt = 90;
     for (let i = w0; i <= w1; i++) {
       if (night.moonAlt[i] > 0) { moonUp = true; moonSep = Math.min(moonSep, tr.moonSep[i]); }
@@ -410,6 +426,19 @@
     const sc = scoreEvent(pred.staleness, snr, pre, post, moonUp, moonIllum, cfg);
     if (p.projectWeight != null) { sc.project_weight = p.projectWeight; sc.score = Math.round(sc.score * p.projectWeight * 10) / 10; }
     const alts = [];
+    let sched = null;
+    if (p.schedEvents) {
+      const tol = Math.max(60, 3 * pred.sigmaMin) / 1440;
+      const m = p.schedEvents.filter((x) => Math.abs(x.tMid - pred.tc) <= tol).sort((a, b) => Math.abs(a.tMid - pred.tc) - Math.abs(b.tMid - pred.tc))[0];
+      if (m) {
+        sched = m;
+        if (!pred.fromSchedule) {
+          const d = (m.tMid - pred.tc) * 1440;
+          alts.push({ source: "scheduler", tc: m.tMid, sigmaMin: null, deltaMin: d });
+          if (Math.abs(d) > Math.max(3, 2 * pred.sigmaMin + 1)) warnings.push(`ExoClock's scheduler puts mid-transit ${d > 0 ? "+" : ""}${d.toFixed(0)} min from this prediction`);
+        }
+      }
+    }
     if (p.ephems) for (const [src, eph] of Object.entries(p.ephems)) {
       if (!eph || src === p.ephemSource) continue;
       const a = altPrediction(eph, p, pred.tc);
@@ -418,7 +447,34 @@
         warnings.push(`${SOURCE_NAMES[src]} predicts mid-transit ${((a.tc - pred.tc) * 1440).toFixed(0)} min different – more than the uncertainties allow`);
     }
     return { planet: p, pred, obsStart: night.jd[w0], obsEnd: night.jd[w1], i0: w0, i1: w1, pre, post, protStart, protEnd,
-      minAlt, maxAirmass: 1 / sin(minAlt), moonSep, moonUp, moonIllum, flip, noise, snr, ...sc, warnings, alts, track: tr };
+      minAlt, maxAirmass: 1 / sin(minAlt), moonSep, moonUp, moonIllum, flip, noise, snr, ...sc, warnings, alts, sched, track: tr };
+  }
+
+  /** For every scheduler transit with mid-time inside tonight's grid: what did we decide, and why? */
+  function reconcile(planets, night, events, predReasons, cfg) {
+    const out = [], t0 = night.jd[0], t1 = night.jd[night.n - 1];
+    const byKey = new Map(planets.filter((p) => p.schedEvents).map((p) => [normName(p.name), p]));
+    const lat = cfg.site.latitude;
+    for (const p of byKey.values()) for (const ev of p.schedEvents) {
+      if (ev.tMid < t0 || ev.tMid > t1) continue;
+      const tol = 60 / 1440;
+      const e = events.find((x) => x.planet === p && x.sched === ev);
+      let verdict, reason = null, ourTc = null, delta = null;
+      if (e) { verdict = "ok"; ourTc = e.pred.tc; }
+      else {
+        const r = predReasons.filter((x) => x.planet === p && Math.abs(x.tc - ev.tMid) <= tol)[0];
+        if (r) {
+          verdict = "rejected"; reason = r.reason; ourTc = r.tc;
+          if (r.detail && r.detail.needMaxAfterMin != null) reason += ` – fits if the mount can track ${r.detail.needMaxAfterMin} min past the meridian`;
+        }
+        else if (90 - Math.abs(lat - p.dec) < minHorizon(cfg)) { verdict = "rejected"; reason = "never high enough"; }
+        else if (night.darkStart == null || ev.tMid < night.darkStart || ev.tMid > night.darkEnd) { verdict = "rejected"; reason = "mid-transit outside dark hours"; }
+        else { verdict = "missing"; reason = "no transit predicted near this time – ephemerides disagree"; }
+      }
+      if (ourTc != null) delta = (ev.tMid - ourTc) * 1440;
+      out.push({ planet: p, sched: ev, event: e || null, verdict, reason, ourTc, deltaMin: delta });
+    }
+    return out.sort((a, b) => a.sched.tMid - b.sched.tMid);
   }
 
   function greedySchedule(events) {
@@ -436,17 +492,20 @@
     if (night.darkStart == null) return { night, events, rejected: { "no darkness tonight": 1 }, schedule: [] };
     const lat = cfg.site.latitude, minAlt = minHorizon(cfg);
     const listsLoaded = planets.some((p) => p.ephemSource);
+    const predReasons = [];
     const show = (cfg.projects || DEFAULTS.projects).show;
     for (const p of planets) {
-      if (listsLoaded && show !== "all" && !(show === "exoclock" ? p.exoclock : p.wanted)) { rej("not wanted by the projects"); continue; }
+      if (listsLoaded && show !== "all" && !(show === "exoclock" ? p.exoclock : show === "scheduled" ? p.schedEvents : p.wanted)) { rej("not wanted by the projects"); continue; }
       if (90 - Math.abs(lat - p.dec) < minAlt) { rej("never high enough"); continue; }
       for (const pred of predictTransits(p, night.darkStart, night.darkEnd)) {
         const r = evaluate(pred, night, cfg);
-        if (typeof r === "string") rej(r); else events.push(r);
+        if (typeof r === "string") { rej(r); predReasons.push({ planet: p, tc: pred.tc, reason: r, detail: r === "meridian flip inside transit" ? evaluate.lastDetail : null }); }
+        else if (show === "scheduled" && listsLoaded && !r.sched) rej("not in the scheduler's list for tonight");
+        else events.push(r);
       }
     }
     events.sort((a, b) => b.score - a.score);
-    return { night, events, rejected, schedule: greedySchedule(events) };
+    return { night, events, rejected, schedule: greedySchedule(events), reconcile: reconcile(planets, night, events, predReasons, cfg) };
   }
 
   /** Lightweight per-target track for charting (any planet, any night). */
@@ -464,7 +523,8 @@
       noise_ppt_per_min: r(e.noise, 2), snr: r(e.snr), score: e.score, timing_value: e.timing_value, quality: e.quality,
       baseline_factor: e.baseline_factor, moon_factor: e.moon_factor, project_weight: e.project_weight ?? null,
       exoclock_priority: p.exoclock ?? null, epw_observations: p.epwObs ?? null, ephemeris_source: p.ephemSource || "nasa",
-      other_predictions: (e.alts || []).map((a) => ({ source: a.source, tc_utc: isoUTC(a.tc), tc_sigma_min: r(a.sigmaMin), delta_min: r(a.deltaMin) })),
+      scheduler_tc_utc: e.sched ? isoUTC(e.sched.tMid) : null, min_aperture_in: p.minAperture ?? null,
+      other_predictions: (e.alts || []).map((a) => ({ source: a.source, tc_utc: isoUTC(a.tc), tc_sigma_min: a.sigmaMin == null ? null : r(a.sigmaMin), delta_min: r(a.deltaMin) })),
       warnings: e.warnings,
     };
   }
@@ -551,27 +611,87 @@
     return { list, columns: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v >= 0 ? rows[hi][v] : null])) };
   }
 
+  // ExoWorlds Spies scheduler CSV (www.exoworldsspies.com/en/scheduler, recommended by ExoClock)
+  function sexa(v, hours) {
+    const m = String(v || "").trim().match(/^([+-]?)(\d+):(\d+):([\d.]+)$/);
+    if (!m) return num(v);
+    const x = +m[2] + +m[3] / 60 + +m[4] / 3600;
+    return (m[1] === "-" ? -x : x) * (hours ? 15 : 1);
+  }
+  /** Parse the scheduler's CSV export. Columns are found by header text; the time-zone offset is
+      read from headers like "transit mid time (UTC+0.0)". Times are returned as JD(UTC). */
+  function parseSchedule(text) {
+    const lines = text.replace(/\r/g, "").split("\n").filter((l) => l.trim());
+    if (lines.length < 2) throw new Error("The file is empty.");
+    const hdr = parseCSVLine(lines[0]).map((h) => h.trim().toLowerCase());
+    const col = (re) => hdr.findIndex((h) => re.test(h));
+    const need = { planet: col(/^planet/), priority: col(/^priority/), ra: col(/^ra\b/), dec: col(/^dec\b/),
+      midDate: col(/transit mid date/), midTime: col(/transit mid time/), startDate: col(/transit start date/), startTime: col(/transit start time/),
+      endDate: col(/transit end date/), endTime: col(/transit end time/) };
+    const missing = Object.entries(need).filter(([, v]) => v < 0).map(([k]) => k);
+    if (missing.length) throw new Error(`This doesn't look like an ExoWorlds Spies schedule export (missing: ${missing.join(", ")}).`);
+    const opt = { minAp: col(/minimum aperture/), mag: col(/^mag/), depth: col(/^depth/), dur: col(/^duration/),
+      midAlt: col(/transit mid altitude/), obsStartDate: col(/observation start date/), obsStartTime: col(/observation start time/),
+      obsEndDate: col(/observation end date/), obsEndTime: col(/observation end time/), pre: col(/pre-transit/), post: col(/post-transit/) };
+    const tzm = lines[0].match(/utc\s*([+-]\s*\d+(?:\.\d+)?)/i), tz = tzm ? Number(tzm[1].replace(/\s/g, "")) : 0;
+    const jd = (d, t) => {
+      const dm = String(d || "").trim().match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/), tm = String(t || "").trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+      if (!dm || !tm) return null;
+      return jdFromMs(Date.UTC(+dm[1], +dm[2] - 1, +dm[3], +tm[1], +tm[2], +(tm[3] || 0)) - tz * 3600000);
+    };
+    const events = [];
+    for (const l of lines.slice(1)) {
+      const r = parseCSVLine(l).map((c) => c.trim());
+      const tMid = jd(r[need.midDate], r[need.midTime]); if (tMid == null || !r[need.planet]) continue;
+      const g = (i) => (i >= 0 ? r[i] : null);
+      events.push({ name: r[need.planet], priority: normPriority(r[need.priority]) || "other", minAperture: num(g(opt.minAp)),
+        ra: sexa(r[need.ra], true), dec: sexa(r[need.dec], false), mag: num(g(opt.mag)), depthMmag: num(g(opt.depth)), durationH: num(g(opt.dur)),
+        tStart: jd(r[need.startDate], r[need.startTime]), tMid, tEnd: jd(r[need.endDate], r[need.endTime]),
+        obsStart: jd(g(opt.obsStartDate), g(opt.obsStartTime)), obsEnd: jd(g(opt.obsEndDate), g(opt.obsEndTime)),
+        midAlt: num(g(opt.midAlt)), preOK: /true/i.test(g(opt.pre) || ""), postOK: /true/i.test(g(opt.post) || "") });
+    }
+    if (!events.length) throw new Error("No transits found in the file.");
+    events.sort((a, b) => a.tMid - b.tMid);
+    return { events, tzOffsetH: tz, first: events[0].tMid, last: events[events.length - 1].tMid };
+  }
+  const mmagToPpt = (m) => 1000 * (1 - 10 ** (-m / 2500));
+
   /** Attach project information to catalogue planets. Returns { planets, stats }. Planets keep their
       NASA ephemeris in .nasa and use the first available source in cfg.projects.ephemeris_order. */
   function applyProjects(planets, lists, cfg) {
     const pc = cfg.projects || DEFAULTS.projects, order = pc.ephemeris_order || ["exoclock", "epw", "nasa"];
     const ec = new Map((lists.exoclock || []).map((x) => [normName(x.name), x]));
     const ep = new Map((lists.epw || []).map((x) => [normName(x.name), x]));
-    const seen = { exoclock: new Set(), epw: new Set() };
+    const sc = new Map();
+    for (const ev of lists.schedule || []) { const k = normName(ev.name); if (!sc.has(k)) sc.set(k, []); sc.get(k).push(ev); }
+    const seen = { exoclock: new Set(), epw: new Set(), schedule: new Set() };
     const out = planets.map((p) => {
-      const k = normName(p.name), e = ec.get(k), w = ep.get(k);
-      if (e) seen.exoclock.add(k); if (w) seen.epw.add(k);
+      const k = normName(p.name), w = ep.get(k), sev = sc.get(k);
+      // The scheduler's priority is ExoClock's; use it when the ExoClock list wasn't imported.
+      const e = ec.get(k) || (sev ? { name: p.name, priority: sev[0].priority, ephem: null } : undefined);
+      if (ec.get(k)) seen.exoclock.add(k); if (w) seen.epw.add(k); if (sev) seen.schedule.add(k);
       const nasa = { t0: p.t0, t0Err: p.t0Err, period: p.period, periodErr: p.periodErr };
       const eph = { exoclock: e && e.ephem, epw: w && w.ephem, nasa };
       const src = order.find((s) => eph[s]) || "nasa";
       const q = { ...p, ...eph[src], ephemSource: src, ephems: eph,
-        exoclock: e ? e.priority : null, epwObs: w ? w.obsCount : null, inEPW: !!w };
+        exoclock: e ? e.priority : null, epwObs: w ? w.obsCount : null, inEPW: !!w,
+        schedEvents: sev || null, minAperture: sev ? sev[0].minAperture : null };
       q.projectWeight = e ? pc.exoclock_weight[e.priority] ?? pc.exoclock_weight.other : w ? pc.epw_weight : pc.none_weight;
       q.wanted = !!(e || w);
       return q;
     });
-    const unmatched = (m, s) => [...m.keys()].filter((k) => !s.has(k)).map((k) => m.get(k).name);
-    return { planets: out, stats: { exoclock: { total: ec.size, matched: seen.exoclock.size, unmatched: unmatched(ec, seen.exoclock) },
+    // Scheduled planets missing from the NASA catalogue are planned from the scheduler's own times.
+    for (const [k, evs] of sc) {
+      if (seen.schedule.has(k)) continue;
+      const f = evs[0], depth = f.depthMmag != null ? mmagToPpt(f.depthMmag) : null;
+      out.push({ name: f.name, host: f.name.replace(/\s*[b-i]$/, ""), ra: f.ra, dec: f.dec, vmag: f.mag, period: null, periodErr: null, t0: null, t0Err: null,
+        durationH: f.durationH, depthPpt: depth, ephemSource: "scheduler", ephems: {}, exoclock: (ec.get(k) || f).priority, epwObs: ep.get(k)?.obsCount ?? null,
+        inEPW: !!ep.get(k), schedEvents: evs, minAperture: f.minAperture, fixedEvents: true, wanted: true,
+        projectWeight: pc.exoclock_weight[(ec.get(k) || f).priority] ?? pc.exoclock_weight.other });
+    }
+    const unmatched = (m, s) => [...m.keys()].filter((k) => !s.has(k)).map((k) => (Array.isArray(m.get(k)) ? m.get(k)[0] : m.get(k)).name);
+    return { planets: out, stats: {
+      schedule: { total: sc.size, matched: seen.schedule.size, unmatched: unmatched(sc, seen.schedule) }, exoclock: { total: ec.size, matched: seen.exoclock.size, unmatched: unmatched(ec, seen.exoclock) },
       epw: { total: ep.size, matched: seen.epw.size, unmatched: unmatched(ep, seen.epw) } } };
   }
 
@@ -587,7 +707,7 @@
     tzOffsetMs, localToUtcMs, fmtLocal, isoUTC, addDays, todayIn, mergeConfig,
     tapQuery, tapURL, parseCatalog, demoCatalog, horizonLimit, maskAt, minHorizon,
     scintPptPerMin, noisePptPerMin, transitSNR, timingValue, scoreEvent,
-    SOURCE_NAMES, normName, parseEPW, slimEPW, parseTable, normPriority, parseExoClock, applyProjects, altPrediction,
+    SOURCE_NAMES, normName, parseSchedule, mmagToPpt, reconcile, parseEPW, slimEPW, parseTable, normPriority, parseExoClock, applyProjects, altPrediction,
     buildNight, indexOf, trackTarget, chartTrack, propagatedSigmaDays, predictTransits, planFlip, evaluate, greedySchedule, planNight, eventToJSON,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = Core;

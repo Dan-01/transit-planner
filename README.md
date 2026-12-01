@@ -13,6 +13,14 @@ A browser-based planner for **exoplanet transit-timing observations** (NASA Exop
   * set the target of the loaded sequence
 * **Exports:** the night plan as JSON (input for the next phase, sequence generation) or CSV.
 * **Catalogue:** the NASA Exoplanet Archive, downloaded directly, from a mirror this repo refreshes weekly, or by CSV import. It's cached on the device.
+* **ExoClock's scheduler:** import the CSV from the [ExoWorlds Spies scheduler](https://www.exoworldsspies.com/en/scheduler/), which ExoClock recommends. It lists ExoClock's wanted transits for your site, with each planet's priority and the minimum aperture it needs. The night plan then checks every scheduled transit against your rig:
+  * meridian flip (with how far past the meridian the mount would need to track)
+  * Moon
+  * NINA horizon
+  * baseline and darkness
+  * aperture
+
+  For each transit it shows a ✓, or the reason it's left out. It also compares the scheduler's mid-transit time with the NASA, ExoClock and Exoplanet Watch ephemerides. Planets missing from the NASA catalogue are planned from the scheduler's own times.
 * **What the projects want:** load the **ExoClock** planet list (saved page, CSV or pasted table, so you get each planet's priority and ExoClock's ephemeris) and the **Exoplanet Watch** results (targets in their pipeline, observation counts and their updated ephemerides).
   * By default the plan shows only transits that appear in one of these lists.
   * Each transit is weighted by its ExoClock priority (Alert ×2, High ×1.5, Medium ×1, Low ×0.6).
@@ -28,6 +36,7 @@ Everything runs locally in the browser.
 1. **Settings → Import site, horizon & flip from NINA** (with NINA running and the Advanced API enabled), or type your latitude and longitude. *Minimum altitude* applies in every direction. The horizon mask raises it wherever trees or houses block the view.
 2. **Catalogue → Update from NASA Exoplanet Archive.** If the browser blocks it, use *Update from mirror*, or open the query link, save the CSV and import it.
 3. **Catalogue → Project target lists:**
+   * **ExoClock scheduler** (recommended): run it for your site, aperture and minimum altitude for 7 or 30 days, export the CSV and import it.
    * **ExoClock:** log in at exoclock.space, open the planet database, and save the page (or copy the table). Then import it or paste it into the app.
    * **Exoplanet Watch:** use *Update from Exoplanet Watch*, or *Update from mirror* if the direct download is blocked.
 4. **Night plan:** pick a transit, then *Frame in NINA* or *Set sequence target*.

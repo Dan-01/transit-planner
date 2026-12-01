@@ -16,7 +16,7 @@ const App = (() => {
     cfg: Core.mergeConfig(Core.mergeConfig(Core.DEFAULTS, { site: { timezone: browserTZ } }), store.get("cfg", {})),
     app: Object.assign({}, APP_DEFAULTS, store.get("app", {})),
     planets: [], basePlanets: [], catMeta: store.get("catMeta", null), demo: false,
-    lists: { exoclock: store.get("list.exoclock", null), epw: store.get("list.epw", null) }, listStats: null,
+    lists: { exoclock: store.get("list.exoclock", null), epw: store.get("list.epw", null), schedule: store.get("list.schedule", null) }, listStats: null,
     date: null, plan: null, sel: null, nina: { mode: null, version: "" }, weekCache: new Map(), ganttHits: [],
   };
 
@@ -57,11 +57,11 @@ const App = (() => {
     }
     S.weekCache.clear(); renderCatalog(); replan();
   }
-  function listsLoaded() { return !!((S.lists.exoclock && S.lists.exoclock.list.length) || (S.lists.epw && S.lists.epw.list.length)); }
+  function listsLoaded() { return ["exoclock", "epw", "schedule"].some((k) => S.lists[k] && S.lists[k].list.length); }
   /** Merge project lists into the catalogue (re-run whenever a list or the settings change). */
   function applyLists(rerender = true) {
-    if (listsLoaded() && S.basePlanets.length) {
-      const r = Core.applyProjects(S.basePlanets, { exoclock: S.lists.exoclock?.list, epw: S.lists.epw?.list }, S.cfg);
+    if (listsLoaded() && (S.basePlanets.length || S.lists.schedule)) {
+      const r = Core.applyProjects(S.basePlanets, { exoclock: S.lists.exoclock?.list, epw: S.lists.epw?.list, schedule: S.lists.schedule?.list }, S.cfg);
       S.planets = r.planets; S.listStats = r.stats;
     } else { S.planets = S.basePlanets; S.listStats = null; }
     S.weekCache.clear();
@@ -86,6 +86,17 @@ const App = (() => {
       $("epwStatus").innerHTML = `<b>${ep.list.length}</b> targets in Exoplanet Watch's results (updated ${when(ep.updated)}, loaded ${when(ep.loaded)} from ${esc(ep.source)}).` + (st ? ` <b>${st.epw.matched}</b> matched to the catalogue.` : "");
       $("epwMatch").innerHTML = st ? (st.epw.unmatched.length ? `Not matched: ${st.epw.unmatched.map(esc).join(", ")}` : "All matched.") : "";
     } else { $("epwStatus").textContent = "Not loaded."; $("epwMatch").textContent = ""; }
+    const sc = S.lists.schedule;
+    if (sc) {
+      const fmtD = (jd) => Core.fmtLocal(jd, tz(), true);
+      const planets = new Set(sc.list.map((x) => x.name)).size, expired = Core.msFromJd(sc.last) < Date.now();
+      const counts = {}; sc.list.forEach((x) => (counts[x.priority] = (counts[x.priority] || 0) + 1));
+      $("schStatus").innerHTML = `<b>${sc.list.length}</b> scheduled transits of <b>${planets}</b> planets, ${fmtD(sc.first)} → ${fmtD(sc.last)} (${Object.entries(counts).map(([k, v]) => `${EC_PRIORITY_LABEL[k] || k} ${v}`).join(" · ")}).` +
+        (st ? ` ${st.schedule.matched} planets matched to the NASA catalogue${st.schedule.unmatched.length ? `, ${st.schedule.unmatched.length} planned from the scheduler's own times` : ""}.` : "") +
+        (expired ? ' <span class="warn">This schedule has run out – export a new one.</span>' : "");
+      $("schMatch").innerHTML = st && st.schedule.unmatched.length ? `Not in the NASA catalogue (planned from the scheduler's times, no uncertainty available): ${st.schedule.unmatched.map(esc).join(", ")}` : st ? "All matched." : "";
+    } else { $("schStatus").textContent = "Not loaded."; $("schMatch").textContent = ""; }
+    if (siteReady()) $("lnkSch").title = `Use latitude ${S.cfg.site.latitude}, longitude ${S.cfg.site.longitude}, aperture ${(S.cfg.photometry.aperture_cm / 2.54).toFixed(1)} in, horizon ${S.cfg.horizon.min_altitude_deg}°`;
     $("showFilter").value = S.cfg.projects.show;
     $("showFilter").style.display = listsLoaded() ? "" : "none";
   }
@@ -95,6 +106,13 @@ const App = (() => {
       setList("exoclock", { list: r.list, columns: r.columns, source, loaded: Date.now() });
       toast(`Loaded ${r.list.length} ExoClock targets${r.list.some((x) => x.ephem) ? " with ephemerides" : " (priorities only)"}.`, 5000);
     } catch (e) { toast(`ExoClock import: ${esc(e.message)} Send the saved page to be checked if this keeps happening.`, 9000); }
+  }
+  function importSchedule(text, source) {
+    try {
+      const r = Core.parseSchedule(text);
+      setList("schedule", { list: r.events, first: r.first, last: r.last, tz: r.tzOffsetH, source, loaded: Date.now() });
+      toast(`Loaded ${r.events.length} scheduled transits.`);
+    } catch (e) { toast(`Schedule import: ${esc(e.message)}`, 9000); }
   }
   function importEPW(text, source) {
     try {
@@ -109,9 +127,10 @@ const App = (() => {
     try { const r = await fetch(url, { cache: "no-store" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); importEPW(await r.text(), source); }
     catch (e) { toast(`Couldn't download from ${source} (${esc(e.message)}). Try the mirror, or open the JSON link, save it and import it.`, 9000); }
   }
-  function badges(p) {
+  function badges(p, e) {
     let h = "";
     if (p.exoclock) h += `<span class="tag p-${p.exoclock}" title="ExoClock priority">${EC_PRIORITY_LABEL[p.exoclock] || p.exoclock}</span> `;
+    if (e ? e.sched : p.schedEvents) h += `<span class="tag sch" title="${e ? "This transit is in your imported ExoClock schedule" : "In your imported ExoClock schedule"}">Sched</span> `;
     if (p.inEPW) h += `<span class="tag epw" title="In Exoplanet Watch's results with ${p.epwObs} observations">EPW ${p.epwObs}</span>`;
     return h || (listsLoaded() ? '<span class="muted">–</span>' : "");
   }
@@ -120,7 +139,7 @@ const App = (() => {
     const m = S.catMeta, dot = $("catDot"), age = catAgeDays();
     dot.className = "dot" + (S.demo ? " demo" : S.planets.length ? " live" : "");
     $("catPill").classList.toggle("stale", age != null && age > 14 && !S.demo);
-    $("catText").textContent = S.demo ? `Demo data · ${S.planets.length} synthetic planets` : S.planets.length ? `${S.planets.length.toLocaleString()} planets · ${m.source} · ${age < 1 ? "today" : Math.floor(age) + " d old"}` : "No catalogue";
+    $("catText").textContent = !S.basePlanets.length && S.lists.schedule ? "No NASA catalogue · schedule only" : S.demo ? `Demo data · ${S.planets.length} synthetic planets` : S.planets.length ? `${S.planets.length.toLocaleString()} planets · ${m.source} · ${age < 1 ? "today" : Math.floor(age) + " d old"}` : "No catalogue";
     $("catStatus").innerHTML = S.planets.length
       ? `${S.demo ? "<b>Demo data</b> (synthetic). " : ""}${S.planets.length.toLocaleString()} transiting planets loaded from <b>${esc(m.source)}</b>${m.date ? " on " + new Date(m.date).toLocaleString("en-GB") : ""}. ${m.skipped ? m.skipped + " skipped for missing ephemeris data." : ""}${age > 14 && !S.demo ? ' <span class="warn">Over two weeks old – update it.</span>' : ""}`
       : "No catalogue loaded yet.";
@@ -160,7 +179,7 @@ const App = (() => {
   function renderSetup() {
     const need = [];
     if (!siteReady()) need.push(`<p><b>Set your observing site.</b></p><button class="primary" data-go="settings">Open settings</button><button id="btnGeo">Use this device's location</button><button data-act="ninaImport">Import from NINA</button>`);
-    if (!S.planets.length) need.push(`<p><b>Load the planet catalogue.</b></p><button class="primary" data-act="nasa">Update from NASA</button><button data-go="catalog">Other options</button><button data-act="demo">Try demo data</button>`);
+    if (!S.planets.length) need.push(`<p><b>Load the planet catalogue.</b></p><button class="primary" data-act="nasa">Update from NASA</button><button data-go="catalog">Import ExoClock schedule / other options</button><button data-act="demo">Try demo data</button>`);
     $("needSetup").innerHTML = need.join("<hr style='border-color:var(--line)'>");
     $("needSetup").style.display = need.length ? "block" : "none";
     $("nightBody").style.display = need.length ? "none" : "block";
@@ -176,13 +195,27 @@ const App = (() => {
       ? `<span>Dark <b>${hm(n.darkStart)}–${hm(n.darkEnd)}</b> (${darkH} h, Sun &lt; ${S.cfg.night.sun_max_altitude_deg}°)</span><span>Moon <b>${Math.round(moonMid * 100)}%</b></span><span><b>${P.events.length}</b> observable transits</span><span>Suggested plan: <b>${P.schedule.length}</b> target${P.schedule.length === 1 ? "" : "s"}, value <b>${planVal.toFixed(0)}</b></span>`
       : `<span class="warn">No darkness tonight (Sun never below ${S.cfg.night.sun_max_altitude_deg}°).</span>`;
     const tb = $("rankTable").querySelector("tbody"); const planSet = new Set(P.schedule);
-    tb.innerHTML = P.events.slice(0, 60).map((e, i) => `<tr data-i="${i}" class="${e === S.sel ? "sel" : ""}"><td>${i + 1}</td><td>${esc(e.planet.name)} ${planSet.has(e) ? '<span class="tag plan">plan</span>' : ""}</td><td style="text-align:left">${badges(e.planet)}</td><td>${e.planet.vmag.toFixed(1)}</td><td>${e.planet.depthPpt.toFixed(1)}</td><td>${hm(e.pred.ingress)}–${hm(e.pred.egress)}</td><td>${e.pred.sigmaMin.toFixed(1)}</td><td>${e.pred.staleness.toFixed(3)}</td><td>${e.snr.toFixed(0)}</td><td>${e.minAlt.toFixed(0)}°</td><td>${e.flip.status === "in_baseline" ? '<span class="tag flip" title="Meridian flip in a baseline">▲</span>' : ""}</td><td><b>${e.score.toFixed(1)}</b></td></tr>`).join("")
+    tb.innerHTML = P.events.slice(0, 60).map((e, i) => `<tr data-i="${i}" class="${e === S.sel ? "sel" : ""}"><td>${i + 1}</td><td>${esc(e.planet.name)} ${planSet.has(e) ? '<span class="tag plan">plan</span>' : ""}</td><td style="text-align:left">${badges(e.planet, e)}</td><td>${e.planet.vmag.toFixed(1)}</td><td>${e.planet.depthPpt.toFixed(1)}</td><td>${hm(e.pred.ingress)}–${hm(e.pred.egress)}</td><td>${e.pred.fromSchedule ? "–" : e.pred.sigmaMin.toFixed(1)}</td><td>${e.pred.fromSchedule ? "–" : e.pred.staleness.toFixed(3)}</td><td>${e.snr.toFixed(0)}</td><td>${e.minAlt.toFixed(0)}°</td><td>${e.flip.status === "in_baseline" ? '<span class="tag flip" title="Meridian flip in a baseline">▲</span>' : ""}</td><td><b>${e.score.toFixed(1)}</b></td></tr>`).join("")
       || `<tr><td colspan="12" class="empty" style="text-align:center">No transits pass the constraints tonight.</td></tr>`;
     $("rankNote").textContent = P.events.length > 60 ? `top 60 of ${P.events.length}` : "";
     $("listsTip").style.display = listsLoaded() || S.demo ? "none" : "flex";
     const rj = Object.entries(P.rejected).sort((a, b) => b[1] - a[1]);
     $("rejectNote").textContent = rj.length ? "Left out: " + rj.map(([k, v]) => `${k} ${v}`).join(" · ") : "";
+    renderReconcile();
     drawGantt(); renderDetail();
+  }
+  function renderReconcile() {
+    const rec = S.plan.reconcile || [], card = $("recCard");
+    card.style.display = S.lists.schedule ? "block" : "none";
+    if (!S.lists.schedule) return;
+    const planSet = new Set(S.plan.schedule);
+    const ok = rec.filter((r) => r.verdict === "ok").length;
+    $("recNote").textContent = rec.length ? `${ok} of ${rec.length} observable with your rig` : "";
+    $("recTable").querySelector("tbody").innerHTML = rec.map((r, i) => {
+      const v = r.verdict === "ok" ? `<span class="good">✓ ${planSet.has(r.event) ? "in plan" : "observable"}</span> (score ${r.event.score.toFixed(1)})`
+        : r.verdict === "missing" ? `<span class="warn">⚠ ${esc(r.reason)}</span>` : `<span class="muted">✗ ${esc(r.reason)}</span>`;
+      return `<tr data-r="${i}"><td>${hm(r.sched.tMid)}</td><td>${esc(r.sched.name)}</td><td><span class="tag p-${r.sched.priority}">${EC_PRIORITY_LABEL[r.sched.priority] || r.sched.priority}</span></td><td>${r.sched.minAperture != null ? r.sched.minAperture.toFixed(1) + "″" : "–"}</td><td>${r.ourTc != null ? hm(r.ourTc) : "–"}</td><td>${r.deltaMin != null && !r.planet.fixedEvents ? (r.deltaMin >= 0 ? "+" : "") + r.deltaMin.toFixed(1) : "–"}</td><td>${v}</td></tr>`;
+    }).join("") || `<tr><td colspan="7" class="empty" style="text-align:center">No transits in the imported schedule tonight${Core.msFromJd(S.lists.schedule.last) < Core.msFromJd(S.plan.night.jd[0]) ? " – the schedule ends before this night; export a new one" : ""}.</td></tr>`;
   }
 
   function setupCanvas(cv, h) {
@@ -277,13 +310,13 @@ const App = (() => {
     const dd = Math.abs(p.dec), dg = Math.floor(dd), dm = Math.floor((dd - dg) * 60), ds = ((dd - dg) * 60 - dm) * 60;
     const coord = `${String(rah).padStart(2, "0")}h ${String(ram).padStart(2, "0")}m ${ras.toFixed(1)}s  ${p.dec < 0 ? "−" : "+"}${dg}° ${String(dm).padStart(2, "0")}′ ${ds.toFixed(0)}″`;
     box.innerHTML = `
-      <h3>${esc(p.name)} ${inPlan ? '<span class="tag plan">in plan</span>' : ""} ${badges(p)}</h3>
+      <h3>${esc(p.name)} ${inPlan ? '<span class="tag plan">in plan</span>' : ""} ${badges(p, e)}</h3>
       <div class="muted">${esc(coord)} (J2000) · V ${p.vmag.toFixed(2)} · depth ${p.depthPpt.toFixed(1)} ppt</div>
       <div class="kv">
         <div><b>${hm(pr.ingress)}–${hm(pr.egress)}</b><span>ingress – egress</span></div>
-        <div><b>${hm(pr.tc)}</b><span>mid-transit ±${pr.sigmaMin.toFixed(1)} min</span></div>
+        <div><b>${hm(pr.tc)}</b><span>mid-transit ${pr.fromSchedule ? "(scheduler)" : `±${pr.sigmaMin.toFixed(1)} min`}</span></div>
         <div><b>${hm(e.obsStart)}–${hm(e.obsEnd)}</b><span>observe (${e.pre}+${e.post} min baseline)</span></div>
-        <div><b>${pr.staleness.toFixed(3)}</b><span>staleness (target &lt; 0.083)</span></div>
+        <div><b>${pr.fromSchedule ? "–" : pr.staleness.toFixed(3)}</b><span>staleness (target &lt; 0.083)</span></div>
         <div><b>${e.snr.toFixed(0)}</b><span>predicted SNR</span></div>
         <div><b>${e.score.toFixed(1)}</b><span>score</span></div>
         <div><b>${e.minAlt.toFixed(0)}°</b><span>lowest altitude</span></div>
@@ -300,7 +333,7 @@ const App = (() => {
         <button id="btnCopy">Copy coordinates</button>
         <a href="https://exoplanetarchive.ipac.caltech.edu/overview/${encodeURIComponent(p.host || p.name)}" target="_blank" rel="noopener">Archive page ↗</a>
       </div>
-      <div class="hint" style="margin-top:8px">Epoch ${pr.epoch} from the catalogue reference · duration ${pr.durMin.toFixed(0)} min · noise ${e.noise.toFixed(2)} ppt/min</div>`;
+      <div class="hint" style="margin-top:8px">${pr.fromSchedule ? "Times from the ExoClock scheduler" : `Epoch ${pr.epoch} from the ${Core.SOURCE_NAMES[p.ephemSource || "nasa"]} reference`} · duration ${pr.durMin.toFixed(0)} min · noise ${e.noise.toFixed(2)} ppt/min</div>`;
     $("btnFrame").onclick = () => ninaFrame(e, false);
     $("btnSlew").onclick = () => ninaFrame(e, true);
     $("btnSeqTarget").onclick = () => ninaSetTarget(e);
@@ -309,8 +342,9 @@ const App = (() => {
   }
   function predTable(e) {
     const src = e.planet.ephemSource || "nasa";
+    if (e.pred.fromSchedule) return `<div class="hint">Not in the NASA catalogue – planned from the ExoClock scheduler's times (rounded to the minute; no uncertainty published).</div>`;
     if (!e.alts || !e.alts.length) return listsLoaded() ? `<div class="hint">Ephemeris: ${Core.SOURCE_NAMES[src]} (no other source for this planet).</div>` : "";
-    const row = (name, tc, sg, d, used) => `<tr><td>${name}${used ? " <b>(used)</b>" : ""}</td><td>${hm(tc)}</td><td>±${sg.toFixed(1)}</td><td>${d == null ? "–" : (d >= 0 ? "+" : "") + d.toFixed(1)}</td></tr>`;
+    const row = (name, tc, sg, d, used) => `<tr><td>${name}${used ? " <b>(used)</b>" : ""}</td><td>${hm(tc)}</td><td>${sg == null ? "–" : "±" + sg.toFixed(1)}</td><td>${d == null ? "–" : (d >= 0 ? "+" : "") + d.toFixed(1)}</td></tr>`;
     return `<table class="preds"><thead><tr><th>Ephemeris</th><th>Mid-transit</th><th>1σ min</th><th>Δ min</th></tr></thead><tbody>
       ${row(Core.SOURCE_NAMES[src], e.pred.tc, e.pred.sigmaMin, null, true)}${e.alts.map((a) => row(Core.SOURCE_NAMES[a.source], a.tc, a.sigmaMin, a.deltaMin, false)).join("")}</tbody></table>`;
   }
@@ -489,6 +523,10 @@ const App = (() => {
     $("btnPasteNo").onclick = () => $("dlgPaste").close();
     $("btnPasteOk").onclick = () => { const t = $("pasteText").value; $("dlgPaste").close(); if (t.trim()) importExoClock(t, "pasted table"); };
     $("btnEcClear").onclick = () => { S.lists.exoclock = null; try { localStorage.removeItem("tp.list.exoclock"); } catch {} applyLists(); };
+    $("btnSchImport").onclick = () => $("fileSCH").click();
+    $("fileSCH").onchange = (ev) => { const f = ev.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => importSchedule(String(rd.result), "file " + f.name); rd.readAsText(f); ev.target.value = ""; };
+    $("btnSchClear").onclick = () => { S.lists.schedule = null; try { localStorage.removeItem("tp.list.schedule"); } catch {} applyLists(); };
+    $("recTable").querySelector("tbody").onclick = (ev) => { const tr = ev.target.closest("tr[data-r]"); if (!tr) return; const r = S.plan.reconcile[+tr.dataset.r]; if (r.event) select(r.event); else toast(esc(r.reason)); };
     $("btnEpwFetch").onclick = () => fetchEPW(S.app.epwURL, "Exoplanet Watch");
     $("btnEpwMirror").onclick = () => fetchEPW(S.app.epwMirrorURL, "mirror");
     $("btnEpwImport").onclick = () => $("fileEPW").click();
@@ -528,7 +566,7 @@ const App = (() => {
     const saved = (() => { try { return localStorage.getItem("tp.catalog"); } catch { return null; } })();
     let loaded = false;
     if (saved && S.catMeta) { try { loadCatalogText(JSON.parse(saved), S.catMeta, false); loaded = true; } catch { /* corrupt cache */ } }
-    if (!loaded) { renderCatalog(); replan(); }
+    if (!loaded) { applyLists(false); renderCatalog(); replan(); }
     renderLists();
     ninaTest(true);
     if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
