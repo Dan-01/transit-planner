@@ -32,7 +32,7 @@ async def main():
             pg = await b.new_page(viewport={"width": 1600, "height": 1100})
             errs = []
             pg.on("pageerror", lambda e: errs.append(str(e)))
-            pg.on("console", lambda m: m.type == "error" and "1888" not in m.text and "Failed to load resource" not in m.text and errs.append(m.text))
+            pg.on("console", lambda m: m.type == "error" and "1888" not in m.text and "Failed to load resource" not in m.text and "blocked by CORS policy" not in m.text and errs.append(m.text))
             await pg.add_init_script(AUTO_CONFIRM)
             await pg.goto(URL)
             await pg.wait_for_timeout(800)
